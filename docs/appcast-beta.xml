@@ -6,6 +6,17 @@
     <description>桌宠 macOS 公开内测频道</description>
     <language>zh-CN</language>
     <item>
+      <title>陪你喵 0.11.29（构建 271）</title>
+      <link>https://github.com/ouzewen/desktop-pet-editor/releases/tag/v2026-11-29</link>
+      <pubDate>Sun, 29 Nov 2026 12:51:00 GMT</pubDate>
+      <sparkle:version>271</sparkle:version>
+      <sparkle:shortVersionString>0.11.29</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description><![CDATA[<p>暖色工作台新增独立衣柜，调整花纹、头身底色、分享卡、专注打字和外观细节。</p>]]></description>
+      <enclosure url="https://github.com/ouzewen/desktop-pet-editor/releases/download/v2026-11-29/DesktopPet-v0.11.29-build271-macos-arm64.zip" sparkle:edSignature="H3VW3CMlkjXDQD2PkYrIRnhHtheNA2GaFD9cBcuiyjfERVBMlvVpDsNT18/jMZfwWSr4iRv5+kKM37q3CKonAw==" length="13001779" type="application/octet-stream" />
+    </item>
+    <item>
       <title>陪你喵 0.11.26（构建 159）</title>
       <link>https://github.com/ouzewen/desktop-pet-editor/releases/tag/v2026-11-26</link>
       <pubDate>Thu, 26 Nov 2026 14:36:50 GMT</pubDate>
