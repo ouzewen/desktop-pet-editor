@@ -1,19 +1,27 @@
 import AppKit
 import Sparkle
 
+struct AvailableAppUpdate: Equatable {
+    let build: String
+    let displayVersion: String
+
+    init(_ item: SUAppcastItem) {
+        build = item.versionString
+        displayVersion = item.displayVersionString
+    }
+}
+
 private final class ConfirmedUpdateDriver: SPUStandardUserDriver {
-    private struct UpdateOffer {
-        let item: SUAppcastItem
-        let state: SPUUserUpdateState
-        let reply: (SPUUserUpdateChoice) -> Void
+    enum WorkbenchRequest {
+        case check
+        case install(build: String)
     }
 
-    private var offer: UpdateOffer?
-    var isWorkbenchCheck = false
-    var onAvailableVersionChanged: (String?) -> Void = { _ in }
+    var workbenchRequest: WorkbenchRequest?
+    var onAvailableUpdate: (AvailableAppUpdate?, Bool) -> Void = { _, _ in }
 
     override func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
-        if !isWorkbenchCheck {
+        if workbenchRequest == nil {
             super.showUserInitiatedUpdateCheck(cancellation: cancellation)
         }
     }
@@ -22,36 +30,31 @@ private final class ConfirmedUpdateDriver: SPUStandardUserDriver {
         with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
         reply: @escaping (SPUUserUpdateChoice) -> Void
     ) {
-        if (state.userInitiated && !isWorkbenchCheck) || appcastItem.isInformationOnlyUpdate || appcastItem.isMajorUpgrade
-            || appcastItem.isCriticalUpdate || state.stage != .notDownloaded {
+        guard !appcastItem.isInformationOnlyUpdate, !appcastItem.isMajorUpgrade,
+              !appcastItem.isCriticalUpdate, state.stage == .notDownloaded else {
+            onAvailableUpdate(nil, false)
             super.showUpdateFound(with: appcastItem, state: state, reply: reply)
             return
         }
-        offer = UpdateOffer(item: appcastItem, state: state, reply: reply)
-        onAvailableVersionChanged(appcastItem.displayVersionString)
-    }
 
-    func installOfferedUpdate() {
-        takeOffer()?.reply(.install)
-    }
-
-    override func showUpdateInFocus() {
-        if let offer = takeOffer() {
-            super.showUpdateFound(with: offer.item, state: offer.state, reply: offer.reply)
+        let update = AvailableAppUpdate(appcastItem)
+        if case let .install(build) = workbenchRequest, build == update.build {
+            onAvailableUpdate(nil, false)
+            reply(.install)
+            return
         }
-        super.showUpdateInFocus()
-    }
 
-    override func dismissUpdateInstallation() {
-        _ = takeOffer()
-        super.dismissUpdateInstallation()
-    }
-
-    private func takeOffer() -> UpdateOffer? {
-        guard let offer else { return nil }
-        self.offer = nil
-        onAvailableVersionChanged(nil)
-        return offer
+        onAvailableUpdate(update, !state.userInitiated)
+        if state.userInitiated && workbenchRequest == nil {
+            super.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
+                if choice != .dismiss { self?.onAvailableUpdate(nil, false) }
+                reply(choice)
+            }
+        } else {
+            // Release this Sparkle session so later daily checks can replace or
+            // revoke the notice. The Workbench button checks the feed again.
+            reply(.dismiss)
+        }
     }
 
     override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
@@ -61,23 +64,89 @@ private final class ConfirmedUpdateDriver: SPUStandardUserDriver {
     }
 }
 
-final class AppUpdates: NSObject, NSMenuItemValidation {
+final class AppUpdates: NSObject, NSMenuItemValidation, SPUUpdaterDelegate {
+    private struct ReminderHistory: Codable, Equatable {
+        var lastAvailableBuild: String?
+        var pendingBuild: String?
+        var shownBuilds: Set<String> = []
+    }
+
     private static let lastDailyCheckKey = "petLastDailyUpdateCheck"
-    private let driver: ConfirmedUpdateDriver
-    private let updater: SPUUpdater
-    private let privateAccess: PrivateUpdateAccess?
+    private static let reminderHistoryKey = "petUpdateReminderHistory"
+    private let driver = ConfirmedUpdateDriver(hostBundle: .main, delegate: nil)
+    private lazy var updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
+    private let privateAccess = PrivateUpdateAccess()
+    private let defaults: UserDefaults
+    private var reminderHistory: ReminderHistory
+    private var revalidateOnLaunch: Bool
+    private var availableUpdate: AvailableAppUpdate?
     private var dailyCheckTimer: Timer?
     private var updateSessionObservation: NSKeyValueObservation?
+    private let onAvailableVersionChanged: (String?) -> Void
     var onSessionProgressChanged: (Bool) -> Void = { _ in }
 
-    init(onAvailableVersionChanged: @escaping (String?) -> Void) {
-        let driver = ConfirmedUpdateDriver(hostBundle: .main, delegate: nil)
-        let access = PrivateUpdateAccess()
-        driver.onAvailableVersionChanged = onAvailableVersionChanged
-        self.driver = driver
-        privateAccess = access
-        updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: access)
+    var pendingReminder: AvailableAppUpdate? {
+        guard let availableUpdate, reminderHistory.pendingBuild == availableUpdate.build else { return nil }
+        return availableUpdate
+    }
+
+    init(defaults: UserDefaults = .standard, onAvailableVersionChanged: @escaping (String?) -> Void) {
+        self.defaults = defaults
+        self.onAvailableVersionChanged = onAvailableVersionChanged
+        let history = defaults.data(forKey: Self.reminderHistoryKey)
+            .flatMap { try? JSONDecoder().decode(ReminderHistory.self, from: $0) } ?? ReminderHistory()
+        reminderHistory = history
+        revalidateOnLaunch = history.lastAvailableBuild != nil
         super.init()
+        driver.onAvailableUpdate = { [weak self] update, automatic in
+            self?.receiveAvailableUpdate(update, automatic: automatic)
+        }
+    }
+
+    func markReminderShown(_ build: String) {
+        guard pendingReminder?.build == build else { return }
+        reminderHistory.shownBuilds.insert(build)
+        reminderHistory.pendingBuild = nil
+        saveReminderHistory()
+    }
+
+    private func receiveAvailableUpdate(_ update: AvailableAppUpdate?, automatic: Bool) {
+        let previous = availableUpdate
+        let history = reminderHistory
+        availableUpdate = update
+        reminderHistory.lastAvailableBuild = update?.build
+        if reminderHistory.pendingBuild != update?.build {
+            reminderHistory.pendingBuild = nil
+        }
+        if let update, automatic && !reminderHistory.shownBuilds.contains(update.build) {
+            reminderHistory.pendingBuild = update.build
+        }
+        if reminderHistory != history { saveReminderHistory() }
+        if previous != update || reminderHistory.pendingBuild != history.pendingBuild {
+            onAvailableVersionChanged(update?.displayVersion)
+        }
+    }
+
+    private func saveReminderHistory() {
+        if let data = try? JSONEncoder().encode(reminderHistory) {
+            defaults.set(data, forKey: Self.reminderHistoryKey)
+        }
+    }
+
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        privateAccess?.feedURLString(for: updater)
+    }
+
+    func updater(_ updater: SPUUpdater, shouldDownloadReleaseNotesForUpdate item: SUAppcastItem) -> Bool {
+        privateAccess?.updater(updater, shouldDownloadReleaseNotesForUpdate: item) ?? true
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        privateAccess?.updater(updater, willDownloadUpdate: item, with: request)
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        receiveAvailableUpdate(nil, automatic: false)
     }
 
     func start() throws {
@@ -91,7 +160,7 @@ final class AppUpdates: NSObject, NSMenuItemValidation {
         try updater.start()
         updateSessionObservation = updater.observe(\.sessionInProgress, options: [.new]) { [weak self] _, change in
             guard let self, let inProgress = change.newValue else { return }
-            if !inProgress { self.driver.isWorkbenchCheck = false }
+            if !inProgress { self.driver.workbenchRequest = nil }
             self.onSessionProgressChanged(inProgress)
             if !inProgress {
                 DispatchQueue.main.async { [weak self] in self?.scheduleDailyCheck() }
@@ -133,15 +202,16 @@ final class AppUpdates: NSObject, NSMenuItemValidation {
     private func scheduleDailyCheck() {
         dailyCheckTimer?.invalidate()
         let now = Date()
-        let defaults = UserDefaults.standard
         let calendar = Calendar.autoupdatingCurrent
         let lastCheck = defaults.object(forKey: Self.lastDailyCheckKey) as? Date
         guard var next = Self.nextDailyCheck(now: now, lastCheck: lastCheck, calendar: calendar) else { return }
-        if next <= now {
-            if !updater.sessionInProgress {
-                defaults.set(now, forKey: Self.lastDailyCheckKey)
-                updater.checkForUpdatesInBackground()
-            }
+        let dailyCheckDue = next <= now
+        if !updater.sessionInProgress && (dailyCheckDue || revalidateOnLaunch) {
+            revalidateOnLaunch = false
+            if dailyCheckDue { defaults.set(now, forKey: Self.lastDailyCheckKey) }
+            updater.checkForUpdatesInBackground()
+        }
+        if dailyCheckDue {
             // A busy session retries when it ends. Keep a timer for the next day as well.
             guard let tomorrow = Self.nextDailyCheck(now: now, lastCheck: now, calendar: calendar)
             else { return }
@@ -161,12 +231,14 @@ final class AppUpdates: NSObject, NSMenuItemValidation {
 
     func checkForUpdatesFromWorkbench() {
         guard updater.canCheckForUpdates, !updater.sessionInProgress else { return }
-        driver.isWorkbenchCheck = true
+        driver.workbenchRequest = .check
         updater.checkForUpdates()
     }
 
     func installOfferedUpdate() {
-        driver.installOfferedUpdate()
+        guard let availableUpdate, updater.canCheckForUpdates, !updater.sessionInProgress else { return }
+        driver.workbenchRequest = .install(build: availableUpdate.build)
+        updater.checkForUpdates()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

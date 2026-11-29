@@ -131,6 +131,32 @@ struct PixelBox: Shape {
     }
 }
 
+/// A symmetric two-step corner used by the workbench's pressed and selected states.
+struct WorkbenchSteppedShape: Shape {
+    var step: CGFloat = 2
+
+    func path(in rect: CGRect) -> Path {
+        guard rect.width > 0, rect.height > 0 else { return Path() }
+        let s = min(step, min(rect.width, rect.height) / 4)
+        let left = rect.minX, right = rect.maxX
+        let top = rect.minY, bottom = rect.maxY
+        let points: [(CGFloat, CGFloat)] = [
+            (left + 2*s, top), (right - 2*s, top),
+            (right - 2*s, top + s), (right - s, top + s), (right - s, top + 2*s),
+            (right, top + 2*s), (right, bottom - 2*s),
+            (right - s, bottom - 2*s), (right - s, bottom - s), (right - 2*s, bottom - s),
+            (right - 2*s, bottom), (left + 2*s, bottom),
+            (left + 2*s, bottom - s), (left + s, bottom - s), (left + s, bottom - 2*s),
+            (left, bottom - 2*s), (left, top + 2*s),
+            (left + s, top + 2*s), (left + s, top + s), (left + 2*s, top + s)
+        ]
+        var path = Path()
+        path.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
+        path.closeSubpath()
+        return path
+    }
+}
+
 // MARK: - Backdrop
 
 struct PixelBackdrop: View {
@@ -167,13 +193,18 @@ struct PixelBackdrop: View {
 
 struct WorkbenchPixelSurface: View {
     @Environment(\.usesWorkbenchWindowStyle) private var windowStyle
+    @Environment(\.warmWorkbenchStyle) private var warmWorkbenchStyle
     let palette: PixelPalette
     let fill: Color
     var corner: CGFloat = 5
     var framed = false
 
     @ViewBuilder var body: some View {
-        if windowStyle {
+        if warmWorkbenchStyle {
+            RoundedRectangle(cornerRadius: 12).fill(fill)
+                .shadow(color: palette.shadow.opacity(0.12), radius: 8, y: 3)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        } else if windowStyle {
             RoundedRectangle(cornerRadius: 10)
                 .fill(fill)
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderSoft, lineWidth: 1))
@@ -259,16 +290,46 @@ struct WorkbenchCardIconButton: View {
     }
 }
 
+struct WorkbenchColorChip<Swatch: View>: View {
+    let palette: PixelPalette
+    let side: CGFloat
+    let selected: Bool
+    var legend: String? = nil
+    @ViewBuilder let swatch: () -> Swatch
+    @Environment(\.workbenchPixelLabel) private var pixelLabel
+
+    var body: some View {
+        let shape = selected || pixelLabel ? AnyShape(WorkbenchSteppedShape())
+                                          : AnyShape(RoundedRectangle(cornerRadius: 5))
+        swatch()
+            .frame(width: side, height: side)
+            .clipShape(shape)
+            .overlay {
+                if selected {
+                    PixelGlyph(kind: .check, color: palette.ink, size: 9)
+                        .frame(width: 13, height: 13)
+                        .background(WorkbenchSteppedShape(step: 1).fill(palette.panel))
+                } else if let legend {
+                    Text(legend)
+                        .font(WorkbenchTypography.supporting(.semibold))
+                        .foregroundStyle(palette.ink)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 extension View {
     func workbenchCompanionStyle(_ theme: WorkbenchTheme) -> some View {
         environment(\.workbenchChrome, true)
             .environment(\.usesWorkbenchWindowStyle, true)
+            .environment(\.warmWorkbenchStyle, true)
             .environment(\.workbenchTheme, theme)
             .preferredColorScheme(.light)
     }
 
     func workbenchCardSurface(_ theme: WorkbenchTheme) -> some View {
-        let palette = theme.windowPalette
+        let palette = theme.appearancePalette
         return background(WorkbenchPixelSurface(palette: palette, fill: palette.panel))
             .workbenchCompanionStyle(theme)
     }
@@ -277,11 +338,7 @@ extension View {
         background(RoundedRectangle(cornerRadius: 7).fill(palette.panelAlt))
             .overlay {
                 if focused {
-                    PixelBox(corner: 3, inset: 1).stroke(palette.accentDeep, lineWidth: 2)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                } else {
-                    RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderSoft, lineWidth: 1)
+                    WorkbenchSteppedShape().stroke(palette.accentDeep, lineWidth: 1.5)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -323,7 +380,9 @@ struct PixelChecker: View {
 
 enum PixelIconKind {
     case bell, plus, close, check, paw, eye, keyboard, chevron, chevronUp, arrowLeft, arrowRight, pin, cloud, note, clip, microphone, timer
-    case workbenchCat, workbenchRecord, workbenchBrush, workbenchApply, workbenchSettings
+    case workbenchCat, workbenchWardrobe, workbenchRecord, workbenchBrush, workbenchApply, workbenchSettings
+    case workbenchRefresh, workbenchImage, workbenchShare, workbenchProfile, workbenchChevronDown
+    case workbenchGlasses, workbenchMoustache, workbenchNose
     case pencil, trash, file, grip, todo, checkbox, shoppingBag
 }
 
@@ -391,9 +450,33 @@ struct PixelGlyph: View {
             ]
         case .workbenchCat:
             return [
-                "..1......1..", ".111....111.", ".1111..1111.", ".1.111111.1.",
-                ".1111111111.", "111111111111", "111.1111.111", "111.1111.111",
-                "111111111111", ".1111..1111.", "..11111111..", "....1111....",
+                ".11......11.", ".1.1....1.1.", ".1..1111..1.", ".1........1.",
+                "1..........1", "1..11..11..1", "1..11..11..1", "1.....1....1",
+                "1..........1", ".1........1.", "..11111111..", "............",
+            ]
+        case .workbenchWardrobe:
+            return [
+                "............", ".1111111111.", ".1...1....1.", ".1...1....1.",
+                ".1...1....1.", ".1..11.1..1.", ".1..11.1..1.", ".1...1....1.",
+                ".1...1....1.", ".1111111111.", "..1......1..", "............",
+            ]
+        case .workbenchGlasses:
+            return [
+                "............", "............", "..11....11..", ".1..1..1..1.",
+                "1...1111...1", "1...1..1...1", ".1..1..1..1.", "..11....11..",
+                "............", "............", "............", "............",
+            ]
+        case .workbenchMoustache:
+            return [
+                "............", "............", "............", ".11......11.",
+                "1..1....1..1", "1...1111...1", ".11......11.", "...111111...",
+                "............", "............", "............", "............",
+            ]
+        case .workbenchNose:
+            return [
+                "............", ".....11.....", "....1..1....", "....1..1....",
+                "...1....1...", "..1......1..", ".1........1.", ".111....111.",
+                "...11..11...", ".....11.....", "............", "............",
             ]
         case .workbenchRecord:
             return [
@@ -409,15 +492,66 @@ struct PixelGlyph: View {
             ]
         case .workbenchApply:
             return [
-                ".1111111111.", "11........11", "1..........1", "1......11..1",
-                "1.....11...1", "1..1.11....1", "1..111.....1", "1...1......1",
-                "11........11", ".1111111111.", ".....11.....", "...111111...",
+                "........................", "........................", "....1111111111111111....", "....1111111111111111....",
+                "..11................11..", "..11................11..", "..11................11..", "..11................11..",
+                "..11................11..", "..11................11..", "..11................11..", "..11................11..",
+                "..11................11..", "..11................11..", "..11................11..", "..11................11..",
+                "....1111111111111111....", "....1111111111111111....", "...........11...........", "...........11...........",
+                "........11111111........", "........11111111........", "........................", "........................",
             ]
         case .workbenchSettings:
             return [
-                "......11....", "......11....", "111111111111", "......11....",
-                "..11........", "..11........", "111111111111", "..11........",
-                "........11..", "........11..", "111111111111", "........11..",
+                ".........111111.........", ".........111111.........", "..11111..11..11..11111..", "..11111..11..11..11111..",
+                "..11...1111..1111...11..", "..11...1111..1111...11..", "..11................11..", "....11............11....",
+                "....11....1111....11....", "111111....1111....111111", "111111..11....11..111111", "11......11....11......11",
+                "11......11....11......11", "111111..11....11..111111", "111111....1111....111111", "....11....1111....11....",
+                "....11............11....", "..11................11..", "..11...1111..1111...11..", "..11...1111..1111...11..",
+                "..11111..11..11..11111..", "..11111..11..11..11111..", ".........111111.........", ".........111111.........",
+            ]
+        case .workbenchRefresh:
+            return [
+                "........................", "........................", "........................", "........................",
+                ".....11....1111.........", ".....11....1111.........", "...111111......11.......", "...111111......11.......",
+                ".11..11..11......11.....", ".11..11..11......11.....", ".....11..........11.....", ".....11..........11.....",
+                ".....11..........11.....", ".....11..........11.....", ".....11......11..11..11.", ".....11......11..11..11.",
+                ".......11......111111...", ".......11......111111...", ".........1111....11.....", ".........1111....11.....",
+                "........................", "........................", "........................", "........................",
+            ]
+        case .workbenchImage:
+            return [
+                "........................", "........................", "....1111111111111111....", "....1111111111111111....",
+                "..11................11..", "..11................11..", "..11....11..........11..", "..11....11..........11..",
+                "..11..11..11........11..", "..11..11..11........11..", "..11....11..........11..", "..11....11..........11..",
+                "..11............11..11..", "..11............11..11..", "..11......11..11..1111..", "..11......11..11..1111..",
+                "..11....11..11......11..", "..11....11..11......11..", "..11..11......11....11..", "..11..11......11....11..",
+                "....1111111111111111....", "....1111111111111111....", "........................", "........................",
+            ]
+        case .workbenchShare:
+            return [
+                "........................", "........................", "...........11...........", "...........11...........",
+                ".........111111.........", ".........111111.........", ".......1111111111.......", ".......1111111111.......",
+                "...........11...........", "...........11...........", "...........11...........", "...........11...........",
+                "....11111..11..11111....", "....11111..11..11111....", "..11.......11.......11..", "..11.......11.......11..",
+                "..11.......11.......11..", "..11.......11.......11..", "..11................11..", "..11................11..",
+                "....1111111111111111....", "....1111111111111111....", "........................", "........................",
+            ]
+        case .workbenchProfile:
+            return [
+                "........................", "........................", "..11111111111111111111..", "..11111111111111111111..",
+                "11....................11", "11....................11", "11....................11", "11....1111....111111..11",
+                "11....1111....111111..11", "11....1111............11", "11....1111............11", "11............111111..11",
+                "11............111111..11", "11....1111............11", "11....1111............11", "11..11....11..1111....11",
+                "11..11....11..1111....11", "11....................11", "11....................11", "11....................11",
+                "..11111111111111111111..", "..11111111111111111111..", "........................", "........................",
+            ]
+        case .workbenchChevronDown:
+            return [
+                "........................", "........................", "........................", "........................",
+                "........................", "........................", "........................", "........................",
+                ".....11..........11.....", ".....11..........11.....", ".......11......11.......", ".......11......11.......",
+                ".........11..11.........", ".........11..11.........", "...........11...........", "...........11...........",
+                "........................", "........................", "........................", "........................",
+                "........................", "........................", "........................", "........................",
             ]
         case .bell:
             return [
@@ -613,6 +747,19 @@ enum WorkbenchTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    var appearancePalette: PixelPalette {
+        guard self == .sand else { return windowPalette }
+        return PixelPalette(
+            background: Color(pixelHex: 0xFAF3E9), backgroundAlt: Color(pixelHex: 0xF2E7D9),
+            panel: Color(pixelHex: 0xFFFCF8), panelAlt: Color(pixelHex: 0xFFFAF3),
+            panelDeep: Color(pixelHex: 0xFBE8D1), border: Color(pixelHex: 0xAD9074),
+            borderSoft: Color(pixelHex: 0xE8D9C4), ink: Color(pixelHex: 0x3A2E24),
+            inkSoft: Color(pixelHex: 0x756454), accent: Color(pixelHex: 0xD18A4A),
+            accentDeep: Color(pixelHex: 0x8A5832), green: Color(pixelHex: 0x416647),
+            red: Color(pixelHex: 0x963D35), shadow: Color(pixelHex: 0x8A5832)
+        )
+    }
+
     var windowPalette: PixelPalette {
         let selected: UInt32
         let accent: UInt32
@@ -676,6 +823,74 @@ enum WorkbenchTypography {
     }
 }
 
+private struct WarmWorkbenchStyleKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct WorkbenchPixelLabelKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var warmWorkbenchStyle: Bool {
+        get { self[WarmWorkbenchStyleKey.self] }
+        set { self[WarmWorkbenchStyleKey.self] = newValue }
+    }
+
+    var workbenchPixelLabel: Bool {
+        get { self[WorkbenchPixelLabelKey.self] }
+        set { self[WorkbenchPixelLabelKey.self] = newValue }
+    }
+}
+
+struct WorkbenchCardLabel: View {
+    let title: String
+    @Environment(\.workbenchPixelLabel) private var pixelLabel
+
+    var body: some View {
+        Text(title).font(pixelLabel ? PixelFont.font(13) : .system(size: 13, weight: .medium))
+    }
+}
+
+struct WorkbenchCornerPixels: View {
+    let color: Color
+    let active: Bool
+    var persistent = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            pixels(opposite: false)
+                .opacity(active ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: persistent ? 0.13 : 0.07), value: active)
+            pixels(opposite: true)
+                .opacity(active ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: persistent ? 0.18 : 0.07)
+                    .delay(active && persistent ? 0.10 : 0), value: active)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func pixels(opposite: Bool) -> some View {
+        Canvas { context, size in
+            guard !persistent || min(size.width, size.height) >= 40 else { return }
+            let inset: CGFloat = persistent ? 8 : 5
+            let points: [(CGFloat, CGFloat)] = persistent
+                ? [(0, 0), (4, 0), (8, 0), (12, 0), (16, 0), (2, 3), (6, 3), (10, 3),
+                   (0, 6), (4, 6), (8, 6), (2, 9), (6, 10), (0, 13)]
+                : [(1, 4), (4, 1), (7, 3), (3, 7)]
+            var path = Path()
+            for (x, y) in points where inset + x + 2 < size.width && inset + y + 2 < size.height {
+                let px = opposite ? size.width - inset - x - 2 : inset + x
+                let py = opposite ? size.height - inset - y - 2 : inset + y
+                path.addRect(CGRect(x: px, y: py, width: 2, height: 2))
+            }
+            context.fill(path, with: .color(color.opacity(persistent ? 0.48 : 0.38)))
+        }
+    }
+}
+
 private struct WorkbenchWindowStyleKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -696,12 +911,13 @@ struct WorkbenchButtonStyle: ButtonStyle {
     var quiet = false
     var keyboardFocused = false
     var tint: Color?
+    var raisedSelection = false
 
     func makeBody(configuration: Configuration) -> some View {
         WorkbenchButtonFace(label: configuration.label, palette: palette, selected: selected,
                             prominent: prominent, accented: accented, card: card, quiet: quiet,
                             pressed: configuration.isPressed,
-                            keyboardFocused: keyboardFocused, tint: tint)
+                            keyboardFocused: keyboardFocused, tint: tint, raisedSelection: raisedSelection)
     }
 }
 
@@ -713,11 +929,13 @@ private struct WorkbenchButtonChrome: ViewModifier {
     let card: Bool
     let quiet: Bool
     let tint: Color?
+    let raisedSelection: Bool
     @FocusState private var focused: Bool
 
     private var style: WorkbenchButtonStyle {
         WorkbenchButtonStyle(palette: palette, selected: selected, prominent: prominent, accented: accented,
-                            card: card, quiet: quiet, keyboardFocused: focused, tint: tint)
+                            card: card, quiet: quiet, keyboardFocused: focused, tint: tint,
+                            raisedSelection: raisedSelection)
     }
 
     func body(content: Content) -> some View {
@@ -731,9 +949,11 @@ private struct WorkbenchButtonChrome: ViewModifier {
 
 extension View {
     func workbenchButton(palette: PixelPalette, selected: Bool = false, prominent: Bool = false, card: Bool = false,
-                         quiet: Bool = false, tint: Color? = nil, accented: Bool = false) -> some View {
+                         quiet: Bool = false, tint: Color? = nil, accented: Bool = false,
+                         raisedSelection: Bool = false) -> some View {
         modifier(WorkbenchButtonChrome(palette: palette, selected: selected, prominent: prominent,
-                                       accented: accented, card: card, quiet: quiet, tint: tint))
+                                       accented: accented, card: card, quiet: quiet, tint: tint,
+                                       raisedSelection: raisedSelection))
     }
 }
 
@@ -748,7 +968,9 @@ private struct WorkbenchButtonFace<Label: View>: View {
     let pressed: Bool
     let keyboardFocused: Bool
     let tint: Color?
+    let raisedSelection: Bool
     @Environment(\.usesWorkbenchWindowStyle) private var useWindowTypography
+    @Environment(\.warmWorkbenchStyle) private var warmWorkbenchStyle
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
     @Environment(\.workbenchTheme) private var workbenchTheme
@@ -757,6 +979,10 @@ private struct WorkbenchButtonFace<Label: View>: View {
     @State private var hovered = false
 
     private var feedback: Bool { enabled && (hovered || pressed || focused || keyboardFocused) }
+    private var usesRaisedSelection: Bool { useWindowTypography && card && raisedSelection }
+    private var hasSelectionSurface: Bool { usesRaisedSelection && selected && enabled }
+    private var verticalOffset: CGFloat { pressed && !reduceMotion ? 1 : 0 }
+
     private var fill: Color {
         if quiet && !selected && !feedback { return .clear }
         if useWindowTypography && card && !selected && !feedback { return Color(pixelHex: 0xF6F7F6) }
@@ -786,21 +1012,94 @@ private struct WorkbenchButtonFace<Label: View>: View {
         return useWindowTypography ? WorkbenchTypography.body(weight) : .system(size: 12, weight: weight)
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if warmWorkbenchStyle {
+            warmFace
+        } else {
+            legacyFace
+        }
+    }
+
+    private var warmFace: some View {
+        let pixelState = enabled && (pressed || selected)
+        let raised = enabled && selected && card && !pressed
+        let skin: Color = if !enabled {
+            palette.panelAlt
+        } else if prominent {
+            tint ?? palette.accent
+        } else if pressed || selected {
+            card || workbenchTheme != .sand ? palette.panelDeep : Color(pixelHex: 0xEFB373)
+        } else if quiet && !hovered {
+            .clear
+        } else {
+            card ? palette.panelAlt : palette.panel
+        }
+        let shape = pixelState ? AnyShape(WorkbenchSteppedShape(step: card ? 4 : 2))
+                               : AnyShape(RoundedRectangle(cornerRadius: card ? 15 : 8))
+        let offset: CGFloat = reduceMotion ? 0 : pressed ? 1 : raised ? -2 : 0
+        let lightText = prominent && (workbenchTheme != .sand || tint != nil)
+        let textColor = enabled ? (lightText ? foreground : palette.ink) : palette.inkSoft
+        return label
+            .font(pixelState ? PixelFont.font(13) : .system(size: 13, weight: prominent ? .semibold : .medium))
+            .environment(\.workbenchPixelLabel, pixelState)
+            .foregroundStyle(textColor)
+            .padding(.horizontal, card ? 0 : quiet ? 7 : 9)
+            .padding(.vertical, card ? 0 : 6)
+            .background {
+                shape.fill(skin).shadow(color: palette.shadow.opacity(raised ? 0.22 : quiet ? 0 : 0.10),
+                                        radius: raised ? 9 : 5, y: raised ? 5 : 2)
+            }
+            .overlay {
+                WorkbenchCornerPixels(color: palette.accentDeep, active: card ? raised || (enabled && pressed) : enabled && pressed,
+                                      persistent: card)
+            }
+            .overlay {
+                if enabled && (focused || keyboardFocused) {
+                    shape.stroke(palette.accentDeep, lineWidth: 1.5)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+            .offset(y: offset)
+            .animation(reduceMotion ? nil : .easeOut(duration: pressed ? 0.07 : 0.18), value: offset)
+    }
+
+    private var legacyFace: some View {
         label
             .font(labelFont)
             .foregroundStyle(foreground)
             .padding(.horizontal, card ? 0 : useWindowTypography && quiet ? 7 : 9)
             .padding(.vertical, card ? 0 : 6)
             .background {
-                if useWindowTypography {
+                if usesRaisedSelection {
+                    RoundedRectangle(cornerRadius: 13)
+                        .fill(fill)
+                        .overlay {
+                            if hasSelectionSurface {
+                                RoundedRectangle(cornerRadius: 13).fill(
+                                    LinearGradient(
+                                        stops: [.init(color: .white.opacity(0.44), location: 0),
+                                                .init(color: .clear, location: 0.40)],
+                                        startPoint: .top, endPoint: .bottom
+                                    )
+                                )
+                            }
+                        }
+                        .compositingGroup()
+                        .shadow(color: Color(pixelHex: 0x425842).opacity(hasSelectionSurface ? 0.16 : 0),
+                                radius: 8, y: 4)
+                        .shadow(color: Color(pixelHex: 0x567050).opacity(hasSelectionSurface ? 0.13 : 0),
+                                radius: 2.5, y: 1.5)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hasSelectionSurface)
+                } else if useWindowTypography {
                     RoundedRectangle(cornerRadius: card ? 12 : 8).fill(fill)
                 } else {
                     PixelBox(corner: card ? 5 : 3).fill(fill)
                 }
             }
             .overlay {
-                if feedback || (enabled && selected) {
+                if usesRaisedSelection ? enabled && (focused || keyboardFocused) : feedback || (enabled && selected) {
                     if useWindowTypography && !(focused || keyboardFocused || pressed) {
                         RoundedRectangle(cornerRadius: card ? 12 : 8)
                             .strokeBorder(feedback ? edge : palette.border, lineWidth: 1)
@@ -821,7 +1120,59 @@ private struct WorkbenchButtonFace<Label: View>: View {
                 case .ended: hovered = false
                 }
             }
-            .offset(y: pressed && !reduceMotion ? 1 : 0)
+            .offset(y: verticalOffset)
+            .animation(usesRaisedSelection && !reduceMotion ? .easeOut(duration: 0.14) : nil,
+                       value: verticalOffset)
+    }
+}
+
+struct WorkbenchPreviewDither: View {
+    let colors: (light: Color, deep: Color)
+
+    private static let bayer = [
+        [0, 48, 12, 60, 3, 51, 15, 63], [32, 16, 44, 28, 35, 19, 47, 31],
+        [8, 56, 4, 52, 11, 59, 7, 55], [40, 24, 36, 20, 43, 27, 39, 23],
+        [2, 50, 14, 62, 1, 49, 13, 61], [34, 18, 46, 30, 33, 17, 45, 29],
+        [10, 58, 6, 54, 9, 57, 5, 53], [42, 26, 38, 22, 41, 25, 37, 21]
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            var light = Path()
+            var deep = Path()
+            for (row, y) in stride(from: CGFloat(1), to: size.height - 2, by: 3).enumerated() {
+                let v = y / size.height
+                let verticalFade = smooth(1, 33, min(y, size.height - y - 2))
+                for (column, x) in stride(from: CGFloat(1), to: size.width - 2, by: 3).enumerated() {
+                    let u = x / size.width
+                    let horizontalFade = smooth(2, 37, min(x, size.width - x - 2))
+                    let dx = (u - 0.50) / 0.34
+                    let dy = (v - 0.61) / 0.40
+                    let lobe = exp(-(dx * dx + dy * dy))
+                    let density = horizontalFade * verticalFade * (0.035 + 0.44 * lobe + 0.055 * v)
+                    let order = (CGFloat(Self.bayer[row % 8][column % 8]) + 0.5) / 64
+                    let hash = (UInt32(row + 91) &* 668265263) ^ (UInt32(column + 17) &* 374761393)
+                    let variation = CGFloat((hash ^ (hash >> 13)) % 1024) / 1024
+                    guard order * 0.77 + variation * 0.23 < density else { continue }
+                    let dot = CGRect(x: x, y: y, width: 2, height: 2)
+                    let shade = CGFloat(Self.bayer[(row + 3) % 8][(column + 5) % 8]) / 64
+                    if shade < 0.12 + 0.49 * smooth(0.25, 0.93, v) * lobe {
+                        deep.addRect(dot)
+                    } else {
+                        light.addRect(dot)
+                    }
+                }
+            }
+            context.fill(light, with: .color(colors.light))
+            context.fill(deep, with: .color(colors.deep))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func smooth(_ start: CGFloat, _ end: CGFloat, _ value: CGFloat) -> CGFloat {
+        let t = min(1, max(0, (value - start) / (end - start)))
+        return t * t * (3 - 2 * t)
     }
 }
 
@@ -1048,13 +1399,17 @@ struct PixelSelect: View {
 struct PixelTextField: View {
     @Environment(\.workbenchChrome) private var workbenchChrome
     @Environment(\.usesWorkbenchWindowStyle) private var useWindowTypography
-    @Environment(\.isFocused) private var focused
+    @FocusState private var localFocus: Bool
     @Binding var text: String
     let placeholder: String
     let palette: PixelPalette
+    var focus: FocusState<Bool>.Binding? = nil
 
     var body: some View {
+        let fieldFocus = focus ?? $localFocus
+        let focused = fieldFocus.wrappedValue
         TextField(placeholder, text: $text)
+            .focused(fieldFocus)
             .textFieldStyle(.plain)
             .font(useWindowTypography ? WorkbenchTypography.body() : PixelFont.font(12))
             .foregroundStyle(palette.ink)

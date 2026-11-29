@@ -102,6 +102,7 @@ cp desktop/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp desktop/Resources/CatLetterEnvelope.png "$app/Contents/Resources/"
 cp desktop/Resources/ArkPixel12.ttf "$app/Contents/Resources/ArkPixel12.ttf"
 cp desktop/Resources/ArkPixel-OFL.txt "$app/Contents/Resources/ArkPixel-OFL.txt"
+cp desktop/Resources/Pixelarticons-MIT.txt "$app/Contents/Resources/Pixelarticons-MIT.txt"
 # Finder uses the localized display name when the base name matches the on-disk bundle name.
 mkdir -p "$app/Contents/Resources/zh-Hans.lproj"
 /usr/bin/plutil -convert binary1 -o "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" \
@@ -153,6 +154,7 @@ swiftc -target "$(uname -m)-apple-macosx13.0" \
   desktop/Sources/PetEdge.swift \
   desktop/Sources/PetSurface.swift \
   desktop/Sources/Workbench.swift \
+  desktop/Sources/AppearanceCard.swift \
   desktop/Sources/AccessoryShop.swift \
   desktop/Sources/WorkbenchGuide.swift \
   desktop/Sources/Feedback.swift \

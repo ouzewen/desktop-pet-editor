@@ -21,7 +21,7 @@ function mix(from: RGB, to: RGB, amount: number): RGB {
 
 // The shared Aseprite cels use the orange shadow, fur and highlight tones.
 // Keep their silhouette and shading while assigning the chosen coat pigments.
-export function paintCatTail(image: ImageData, patterns: Uint8ClampedArray, config: CatRenderConfig, ink?: RGB, liHua: LiHuaStyle = false) {
+export function paintCatTail(image: ImageData, patterns: Uint8ClampedArray, config: CatRenderConfig, ink?: RGB, liHua: LiHuaStyle = false, noPaleTip = false) {
   const fur = liHuaPigments(liHua);
   const selected = config.tailPattern ?? config.bodyPattern;
   const originalPattern = selected === 'native';
@@ -82,7 +82,9 @@ export function paintCatTail(image: ImageData, patterns: Uint8ClampedArray, conf
         ? mix(shadow, base, clamp((green - 138) / 41))
         : mix(base, light, clamp((green - 179) / 17));
       if (calico) {
-        if (position < 0.19) color = mix(pale, shadow, 0.13 * clamp((179 - green) / 41));
+        if (position < 0.19) {
+          color = noPaleTip ? base : mix(pale, shadow, 0.13 * clamp((179 - green) / 41));
+        }
         if (darkPatch) {
           const dark = config.coat === 'native' ? [67, 60, 61] as const : mix(marking, outline, 0.3);
           color = mix(dark, light, 0.08 * clamp((green - 138) / 58));

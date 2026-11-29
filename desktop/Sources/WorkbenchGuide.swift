@@ -3,7 +3,7 @@ import SwiftUI
 struct WorkbenchGuideSheet: View {
     private enum Topic: String, CaseIterable {
         case start = "快速上手"
-        case appearance = "外观与动作"
+        case appearance = "形象与动作"
         case recording = "会议录音"
         case productivity = "办公工具"
         case files = "文件操作"
@@ -15,13 +15,14 @@ struct WorkbenchGuideSheet: View {
                 return [
                     ("打开工作台", "点击菜单栏的「\(PetBrand.name)」图标，或右键小猫，选择「打开工作台」。"),
                     ("移动小猫", "按住小猫拖动到合适的位置。鼠标停在小猫身上时，快捷按钮会出现。"),
-                    ("隐藏和归位", "在工作台底部可调整桌宠大小，也可在「桌面设置」中开关「显示桌宠」。找不到小猫时，点击「归位」即可把它移回屏幕。"),
+                    ("隐藏和归位", "在工作台底部打开「设置」，可以调整「桌宠大小」或开关「显示桌宠」。找不到小猫时，点击「归位」即可把它移回屏幕。"),
                 ]
             case .appearance:
                 return [
-                    ("换个外观", "点击「外观」右上方的品种按钮，在弹窗中选品种。回到工作台后可分别打开「毛色」「花纹」「头部」「尾巴」和「配饰」。在「配饰」页右上角打开「配饰商店」获取配饰，关闭商店后即可佩戴。左侧会即时预览，满意后点击「应用到桌宠」。"),
-                    ("预览动作", "用小猫下方的按钮切换待机、不同速度的敲键盘和听音乐。桌面小猫跟随真实按键时，需要开启「打字动画」。点击预览旁的「导出 PNG」可保存当前一帧，背景保持透明。"),
-                    ("保存自己的形象", "展开「自定义外观」，可用像素画笔微调。完成后可「存为形象」方便下次使用，也可以「导出 PNG」。"),
+                    ("换个形象", "在「形象」右上角点击「品种」，选好后可调整毛色、花纹、头部和尾巴。在「毛色」中可以选择花色和底色分布。在「花纹」中先选部位，再点局部预览卡。"),
+                    ("给小猫换装", "切换到「衣柜」，按部位挑选配饰。右上角的「配饰商店」可以获取新配饰。左侧会即时预览，满意后点击右下角的「应用到桌面」。"),
+                    ("预览动作", "打开工作台底部的「设置」，在「预览动作」中切换待机、不同速度的打字和听音乐。桌面小猫跟随真实按键时，需要开启「打字动画」。点击预览旁的「分享」，可用当前画面生成小猫卡片，点色样选好底色后即可保存或分享。"),
+                    ("保存自己的形象", "打开「自定义外观」页签即可在左侧绘制。切换页签时会保留笔迹，也可「存为形象」或「导出 PNG」。"),
                 ]
             case .recording:
                 return [
@@ -33,7 +34,7 @@ struct WorkbenchGuideSheet: View {
             case .productivity:
                 return [
                     ("专注、待办提醒和剪贴板", "悬停在小猫身上可打开「待办」「剪贴板」和「专注」。待办右侧可勾选完成，点击文字可编辑。展开「今日已完成」可恢复当天的条目。剪贴板展示最近复制的文字，退出 App 后清空。"),
-                    ("打字动画与统计", "在工作台底部的「桌面设置」中可分别开启「打字动画」和「本地打字统计」，并按提示授予输入监控权限。展开「今日打字统计」可查看今日活跃时长和按键次数。收起后仍会按本地统计开关记录。"),
+                    ("打字动画与统计", "在工作台底部的「设置」中可分别开启「打字动画」和「本地打字统计」，并按提示授予输入监控权限。展开「今日打字统计」可查看今日活跃时长和按键次数。收起后仍会按本地统计开关记录。"),
                     ("划词翻译", "在底部开启「划词翻译」并授权辅助功能后，选中英文，点击出现的「翻译」。此功能需要 macOS 15 或更新版本。"),
                 ]
             case .files:
@@ -124,8 +125,8 @@ struct WorkbenchGuideSheet: View {
                 .id(topic)
             }
             .background(palette.panel)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderSoft, lineWidth: 1).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background(WorkbenchPixelSurface(palette: palette, fill: palette.panel))
         }
         .padding(18)
         .frame(width: 660, height: 460)

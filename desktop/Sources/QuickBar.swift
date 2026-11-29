@@ -9,7 +9,7 @@ struct QuickBar: View {
 
     @AppStorage("workbenchTheme") private var workbenchTheme = WorkbenchTheme.sand
 
-    private var palette: PixelPalette { workbenchTheme.windowPalette }
+    private var palette: PixelPalette { workbenchTheme.appearancePalette }
 
     var body: some View {
         PixelPanel(palette: palette, padding: 5) {

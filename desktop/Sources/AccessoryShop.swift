@@ -2,24 +2,92 @@ import AppKit
 import SwiftUI
 
 enum AccessoryCategory: String, CaseIterable {
-    case hat, hair, eye, clothing
+    case headwear, face, neck, clothing, back, tail
 
     var title: String {
         switch self {
-        case .hat: "帽子"
-        case .hair: "发饰"
-        case .eye: "眼部配饰"
-        case .clothing: "服装"
+        case .headwear: "头饰"
+        case .face: "面饰"
+        case .neck: "颈饰"
+        case .clothing: "衣服"
+        case .back: "背饰"
+        case .tail: "尾饰"
+        }
+    }
+
+    var slots: [AccessorySlot] {
+        switch self {
+        case .headwear: [.headwear]
+        case .face: [.eyewear, .moustache, .nose]
+        case .neck: [.neck]
+        case .clothing: [.clothing]
+        case .back: [.back]
+        case .tail: [.tail]
         }
     }
 
     var sampleBackground: Color {
         switch self {
-        case .hat: Color(pixelHex: 0xF1E9DC)
-        case .hair: Color(pixelHex: 0xF5EDE8)
-        case .eye: Color(pixelHex: 0xEDF2F5)
+        case .headwear: Color(pixelHex: 0xF1E9DC)
+        case .face: Color(pixelHex: 0xEDF2F5)
+        case .neck: Color(pixelHex: 0xF4EBE9)
         case .clothing: Color(pixelHex: 0xEDF1E8)
+        case .back: Color(pixelHex: 0xEEECF4)
+        case .tail: Color(pixelHex: 0xF5EEE3)
         }
+    }
+}
+
+enum AccessorySlot: String {
+    case headwear = "accessory"
+    case eyewear = "eyeAccessory"
+    case moustache = "moustacheAccessory"
+    case nose = "noseAccessory"
+    case neck = "neckAccessory"
+    case clothing
+    case back = "backAccessory"
+    case tail = "tailAccessory"
+
+    func title(in category: AccessoryCategory) -> String {
+        switch self {
+        case .eyewear: "眼镜"
+        case .moustache: "胡子"
+        case .nose: "鼻子"
+        default: category.title
+        }
+    }
+
+    var placeholderSymbol: String {
+        switch self {
+        case .headwear: "hat.widebrim"
+        case .eyewear: "eyeglasses"
+        case .moustache: "mustache"
+        case .nose: "nose"
+        case .neck: "bell"
+        case .clothing: "tshirt"
+        case .back: "backpack"
+        case .tail: "ribbon"
+        }
+    }
+
+    var placeholderGlyph: PixelIconKind {
+        switch self {
+        case .eyewear: .workbenchGlasses
+        case .moustache: .workbenchMoustache
+        case .nose: .workbenchNose
+        case .neck: .bell
+        case .headwear: .workbenchCat
+        case .clothing: .grip
+        case .back: .shoppingBag
+        case .tail: .paw
+        }
+    }
+
+    func options(in fields: [String: [AppearanceOption]]) -> [AppearanceOption] {
+        let choices = fields[rawValue] ?? []
+        guard self == .headwear else { return choices }
+        // The catalog keeps its existing hat and hair artwork categories.
+        return choices.filter { $0.id == "A00" || $0.accessoryCategory == "hat" || $0.accessoryCategory == "hair" }
     }
 }
 
@@ -37,17 +105,16 @@ struct AccessoryShopItem: Identifiable {
     static func directory(from catalog: AppearanceCatalog) -> [Self] {
         guard let fields = catalog.fieldsByFrame["CAT_ORANGE"] else { return [] }
         let excluded = Set(["A00", "A04", "A05", "A08", "A09", "A12"])
-        let headwear = (fields["accessory"] ?? []).compactMap { option -> Self? in
-            guard let name = option.accessoryCategory, let category = AccessoryCategory(rawValue: name),
-                  category != .eye else { return nil }
-            return Self(id: ownershipID(option.id), name: option.name, category: category)
-        }
-        let eyewear = (fields["eyeAccessory"] ?? []).map {
-            Self(id: ownershipID($0.id), name: $0.name, category: .eye)
-        }
-        let clothing = (fields["clothing"] ?? []).map { Self(id: $0.id, name: $0.name, category: .clothing) }
         var seen = Set<String>()
-        return (headwear + eyewear + clothing).filter { !excluded.contains($0.id) && !builtIn.contains($0.id) && seen.insert($0.id).inserted }
+        return AccessoryCategory.allCases.flatMap { category in
+            category.slots.flatMap { slot in
+                slot.options(in: fields).compactMap { option in
+                    let id = ownershipID(option.id)
+                    guard !excluded.contains(id), !builtIn.contains(id), seen.insert(id).inserted else { return nil }
+                    return Self(id: id, name: option.name, category: category)
+                }
+            }
+        }
     }
 
     static func legacyOwnership(in config: [String: Any]) -> Set<String> {
@@ -94,7 +161,7 @@ struct AccessoryShopSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var category: AccessoryCategory?
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -114,7 +181,7 @@ struct AccessoryShopSheet: View {
                     filter(category.title, category: category)
                 }
             }
-            Text("获取后可在「外观 → 配饰」中佩戴。")
+            Text("获取后可在「衣柜」中佩戴。")
                 .font(WorkbenchTypography.body())
                 .foregroundStyle(palette.inkSoft)
             ScrollView {
@@ -139,9 +206,7 @@ struct AccessoryShopSheet: View {
         .foregroundStyle(palette.ink)
         .font(WorkbenchTypography.body())
         .background(palette.panel)
-        .environment(\.workbenchChrome, true)
-        .environment(\.workbenchTheme, theme)
-        .environment(\.usesWorkbenchWindowStyle, true)
+        .workbenchCompanionStyle(theme)
         .task { await state.loadAccessoryThumbnails() }
     }
 
@@ -183,7 +248,10 @@ struct AccessoryShopSheet: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity)
-        .background(PixelBox(corner: 4).fill(palette.panelAlt))
+        .background {
+            RoundedRectangle(cornerRadius: 14).fill(palette.panelAlt)
+                .shadow(color: palette.shadow.opacity(0.09), radius: 6, y: 3)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("accessory-shop-item-\(item.id)")
     }

@@ -86,9 +86,12 @@ struct FurPatchDimensions: Decodable {
 struct AppearanceCatalog: Decodable {
     let fieldsByFrame: [String: [String: [AppearanceOption]]]
     let presets: [AppearancePreset]
-    let faceBasePalettes: Set<String>
     let coatCards: [String: [AppearanceOption]]
     let workbenchCoatCards: [String: [AppearanceOption]]?
+    let markingRegionsByPalette: [String: [MarkingRegion]]
+    let nativePaleInCoatDistribution: [String: NativePaleDistribution]?
+    let coatBaseColorsByPalette: [String: [AppearanceOption]]?
+    let calicoLegacyCoverageNames: [String: String]?
     let photoEarMarks: [String: [AppearanceOption]]
     let photoEarPigments: [AppearanceOption]
     let furPatchPresets: [FurPatchPreset]
@@ -189,6 +192,10 @@ final class WorkbenchState: ObservableObject {
     }
     @Published var coatOverlayRevision = 0
     @Published var appearance: [String: String] = [:]
+    @Published var coatEditorMode: CoatEditorMode = .flowers
+
+    var offersCoatLayers: Bool { coatEditorMode != .flowers }
+    var offersLocalCoatDistribution: Bool { coatEditorMode == .local || coatEditorMode == .body }
     @Published private(set) var furPatches: [FurPatch] = []
     @Published private(set) var selectedFurPatchID: String?
 
@@ -253,6 +260,8 @@ final class WorkbenchState: ObservableObject {
     var installUpdate: () -> Void = {}
     var choosePreset: (String) -> Void = { _ in }
     var renderCoatThumbnails: () async -> [String: NSImage] = { [:] }
+    var renderMarkingCards: (MarkingRegion) async -> MarkingCards? = { _ in nil }
+    var renderCoatLayerCards: (CoatLayer) async -> [CoatLayerCard] = { _ in [] }
     var renderAccessoryThumbnails: () async -> [String: NSImage] = { [:] }
     var refresh: () -> Void = {}
     var apply: () -> Void = {}
@@ -274,7 +283,8 @@ final class WorkbenchState: ObservableObject {
     }
 
     var exportAppearance: () -> Void = {}
-    var changeCustomMode: (CustomAppearanceMode?) -> Void = { _ in }
+    var captureAppearance: (@escaping (Data?) -> Void) -> Void = { done in done(nil) }
+    var changeCustomMode: (CustomAppearanceMode?, @escaping (Bool) -> Void) -> Void = { _, done in done(false) }
     var chooseCatPhoto: (Int) -> Void = { _ in }
     var generateFromCatPhoto: () -> Void = {}
     var saveCustomAppearance: (String, @escaping (Bool) -> Void) -> Void = { _, done in done(false) }
@@ -284,8 +294,15 @@ final class WorkbenchState: ObservableObject {
 
     /// Draft of the name field; only 确认修改 writes it into the appearance.
     @Published var nameText: String = ""
+    @Published var appliedProfileNameWasSet: Bool?
     var committedNameEdit = false
     var nameDirty = false
+
+    var previewPetName: String {
+        PetProfileName.displayName(appearance["name"],
+                                   explicitlyNamed: committedNameEdit ? true : appliedProfileNameWasSet,
+                                   presetNames: catalog?.presets.map(\.name) ?? [])
+    }
 
     static let genders = ["none", "♂", "♀"]
     static let mbtiTypes = [
@@ -324,7 +341,9 @@ final class WorkbenchState: ObservableObject {
     }
 
     func update(_ config: [String: Any]) {
-        appearance = config.compactMapValues { $0 as? String }
+        var fields = config.compactMapValues { $0 as? String }
+        if config["profileNameWasSet"] as? Bool == false { fields["name"] = "" }
+        appearance = fields
         let photoParts = config["photoCoatParts"] as? [String] ?? []
         photoEarMarks = ["left", "right"].reduce(into: [:]) { marks, side in
             marks[side] = photoParts.first { $0.hasPrefix("ear-\(side)-") }
@@ -443,7 +462,6 @@ private enum WBTheme {
 
 private struct PixelSwatch: View {
     let colors: [Color]
-    let palette: PixelPalette
     var size: CGFloat = 14
 
     var body: some View {
@@ -456,7 +474,7 @@ private struct PixelSwatch: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay(PixelBox(corner: 1).stroke(palette.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
     }
 }
 
@@ -473,7 +491,7 @@ private struct ColorOptionLabel: View {
             Text(option.name)
             Spacer(minLength: 4)
             if !swatch.isEmpty {
-                PixelSwatch(colors: swatch, palette: palette, size: size)
+                PixelSwatch(colors: swatch, size: size)
                     .accessibilityHidden(true)
             }
         }
@@ -487,6 +505,7 @@ private struct PixelColorSelect: View {
     let palette: PixelPalette
     @Binding var selection: String
     var mixedName: String? = nil
+    var compact = false
     @State private var isPresented = false
 
     private var currentName: String {
@@ -497,16 +516,16 @@ private struct PixelColorSelect: View {
         Button {
             isPresented.toggle()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: compact ? 6 : 4) {
                 Text(currentName)
-                Spacer(minLength: 4)
-                PixelGlyph(kind: .chevron, color: palette.inkSoft, size: 10)
+                if !compact { Spacer(minLength: 4) }
+                PixelGlyph(kind: .chevron, color: palette.inkSoft, size: compact ? 8 : 10)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, compact ? 0 : 8)
+            .padding(.vertical, compact ? 0 : 5)
         }
-        .buttonStyle(PixelButtonStyle(palette: palette))
-        .fixedSize(horizontal: false, vertical: true)
+        .workbenchButton(palette: palette)
+        .fixedSize(horizontal: compact, vertical: true)
         .accessibilityLabel(title)
         .accessibilityValue(currentName)
         .popover(isPresented: $isPresented, arrowEdge: .top) {
@@ -529,83 +548,11 @@ private struct PixelColorSelect: View {
                 } label: {
                     ColorOptionLabel(option: option, defaultSwatch: defaultSwatch, palette: palette)
                 }
-                .buttonStyle(PixelButtonStyle(palette: palette, prominent: selection == option.id))
+                .workbenchButton(palette: palette, selected: selection == option.id)
                 .accessibilityAddTraits(selection == option.id ? .isSelected : [])
             }
         }
         .padding(10)
-    }
-}
-
-private struct EyeChoiceStyle: ButtonStyle {
-    let palette: PixelPalette
-    let selected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(WorkbenchTypography.body())
-            .foregroundStyle(palette.ink)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .frame(minHeight: 25)
-            .background(PixelBox(corner: 2).fill(
-                palette.accent.opacity(selected ? 0.24 : configuration.isPressed ? 0.12 : 0)
-            ))
-            .overlay(PixelBox(corner: 2).stroke(selected ? palette.accentDeep : .clear, lineWidth: 1))
-            .contentShape(Rectangle())
-    }
-}
-
-private struct PupilColorEditor: View {
-    let side: String
-    let colors: [AppearanceOption]
-    let naturalSwatches: [String: String]
-    let palette: PixelPalette
-    @Binding var layers: String
-    @Binding var outer: String
-    @Binding var inner: String
-
-    private var isDouble: Bool { layers == "round" }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            colorField(isDouble ? "外层瞳色" : "瞳色", selection: $outer,
-                       naturalKey: isDouble ? "eyeColor" : "singleEyeColor", id: "outer")
-            DisclosureGroup("瞳孔样式") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 4) {
-                        modeButton("单瞳", value: "none")
-                        modeButton("双瞳", value: "round")
-                    }
-                    if isDouble {
-                        colorField("内层瞳色", selection: $inner, naturalKey: "innerEyeColor", id: "inner")
-                    }
-                }
-                .padding(.top, 6)
-            }
-            .font(WorkbenchTypography.body())
-            .foregroundStyle(palette.ink)
-        }
-    }
-
-    private func modeButton(_ title: String, value: String) -> some View {
-        Button(title) { layers = value }
-            .buttonStyle(EyeChoiceStyle(palette: palette, selected: layers == value))
-            .accessibilityAddTraits(layers == value ? .isSelected : [])
-            .accessibilityIdentifier("\(side)-eye-mode-\(value)")
-    }
-
-    private func colorField(_ title: String, selection: Binding<String>, naturalKey: String, id: String) -> some View {
-        let swatch = WBTheme.swatchColors(naturalSwatches[naturalKey].map { [$0] })
-        return HStack(spacing: 10) {
-            Text(title)
-                .font(WorkbenchTypography.body())
-                .foregroundStyle(palette.inkSoft)
-            PixelColorSelect(title: title, options: colors, defaultSwatch: swatch, palette: palette,
-                             selection: selection, mixedName: "左右不同")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("\(side)-eye-color-\(id)")
-        }
     }
 }
 
@@ -614,14 +561,233 @@ private enum AppearancePage: String, CaseIterable {
     case markings = "花纹"
     case face = "头部"
     case tail = "尾巴"
-    case accessories = "配饰"
+    case custom = "自定义外观"
     case photo = "照片生成"
 }
 
+enum MarkingRegion: String, CaseIterable, Decodable {
+    case forehead = "foreheadMark"
+    case cheek = "cheekMark"
+    case body = "bodyMark"
+    case tail = "tailMark"
+
+    var title: String {
+        switch self {
+        case .forehead: return "额头纹"
+        case .cheek: return "脸颊纹"
+        case .body: return "身体纹"
+        case .tail: return "尾巴纹"
+        }
+    }
+}
+
+struct MarkingCards: Decodable {
+    let field: String
+    let cards: [CoatLayerCard]
+    let note: String?
+}
+
+enum CoatLayer: String, CaseIterable {
+    case coverage = "coatCoverage"
+    case faceCoverage = "coatFaceCoverage"
+    case bodyCoverage = "coatBodyCoverage"
+    case detail = "coatDetail"
+
+    static let baseColorField = "coatBaseColor"
+}
+
+private enum CoatCoverageScope: String, CaseIterable {
+    case face, body
+
+    var title: String {
+        switch self {
+        case .face: return "头部"
+        case .body: return "身体"
+        }
+    }
+
+    var layer: CoatLayer {
+        switch self {
+        case .face: return .faceCoverage
+        case .body: return .bodyCoverage
+        }
+    }
+}
+
+struct CoatLayerCard: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let png: Data
+    let secondary: Bool?
+    let selectionAlias: String?
+    let preservesFace: Bool?
+    let faceCoverage: String?
+    let bodyCoverage: String?
+}
+
+enum CoatEditorMode: String {
+    case flowers, whole, local, body
+}
+
+struct NativePaleDistribution: Decodable {
+    let face: Bool
+    let body: Bool
+}
+
+private struct CoatDistribution: Equatable {
+    let whole: String?
+    let face: String?
+    let body: String?
+
+    init(_ appearance: [String: String]) {
+        whole = Self.override(appearance[CoatLayer.coverage.rawValue])
+        face = Self.override(appearance[CoatLayer.faceCoverage.rawValue])
+        body = Self.override(appearance[CoatLayer.bodyCoverage.rawValue])
+    }
+
+    init(preset: CoatLayerCard, currentFace: String?) {
+        whole = preset.faceCoverage == nil && preset.bodyCoverage == nil ? Self.override(preset.id) : nil
+        face = preset.preservesFace == true ? currentFace : Self.override(preset.faceCoverage)
+        body = Self.override(preset.bodyCoverage)
+    }
+
+    private static func override(_ value: String?) -> String? {
+        value == "native" ? nil : value
+    }
+
+    func hasPaleFur(native: NativePaleDistribution?) -> Bool {
+        let inheritedPaleFace = whole == "low-white" || whole == "high-white" || (native?.face ?? true)
+        let facePale = face.map { $0 != "face-none" } ?? inheritedPaleFace
+        let bodyPale = body.map { $0 != "body-none" } ?? (whole != nil || (native?.body ?? true))
+        return facePale || bodyPale
+    }
+
+    var localSummary: String {
+        let labels = [
+            "face-none": "脸部无底色", "face-chin": "小下巴", "face-muzzle": "窄口鼻",
+            "face-wide": "宽口鼻", "face-left": "左脸浅底", "face-right": "右脸浅底",
+            "face-mostly": "脸部近全浅底", "body-none": "身体无底色", "body-bib": "小胸斑", "body-shared-bib": "小胸斑",
+            "body-bib-socks": "胸斑加短袜", "body-broad": "大片浅底", "body-mostly": "身体近全浅底",
+            "body-socks": "短袜", "body-tall-socks": "高白袜", "body-no-socks": "净底无白袜",
+            "body-point-chest": "奶油浅胸",
+        ]
+        return [face, body].compactMap { $0.flatMap { labels[$0] } }.joined(separator: " · ")
+    }
+
+    func matches(_ preset: CoatLayerCard) -> Bool {
+        let target = Self(preset: preset, currentFace: face)
+        // Both local shapes override the whole-cat coverage, even in older saves.
+        if target.face != nil && target.body != nil {
+            return face == target.face && body == target.body
+        }
+        return self == target
+    }
+
+    func write(to appearance: inout [String: String]) {
+        appearance[CoatLayer.coverage.rawValue] = whole
+        appearance[CoatLayer.faceCoverage.rawValue] = face
+        appearance[CoatLayer.bodyCoverage.rawValue] = body
+    }
+}
+
+private enum AppearanceThumbnail {
+    case standard, coatHead, coatBody, markingDetail, markingWide, headPart
+
+    var scale: CGFloat {
+        switch self {
+        case .standard: 1
+        case .coatHead: 1.4
+        case .coatBody: 1.5
+        case .markingDetail: 1.2
+        case .markingWide: 1.7
+        case .headPart: 1.5
+        }
+    }
+
+    // Anchor the head and torso within their existing padded 80×80 tiles.
+    var center: UnitPoint {
+        switch self {
+        case .standard, .markingDetail, .markingWide, .headPart: .center
+        case .coatHead: UnitPoint(x: 38.0 / 80, y: 42.0 / 80)
+        case .coatBody: UnitPoint(x: 43.0 / 80, y: 36.0 / 80)
+        }
+    }
+}
+
+private struct AppearanceCardCheckmark: View {
+    let accent: Color
+    var ink: Color = .white
+    let hidesWhenDisabled: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        if enabled || !hidesWhenDisabled {
+            PixelGlyph(kind: .check, color: ink, size: 9)
+                .frame(width: 17, height: 17)
+                .background(WorkbenchSteppedShape().fill(accent))
+                .padding(7)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct AppearanceCardSize {
+    let width: CGFloat
+    let imageHeight: CGFloat
+    let labelHeight: CGFloat = 20
+
+    init(in viewport: CGSize) {
+        width = max(1, ((viewport.width - 2 * WorkbenchLayout.columnGap) / 3).rounded(.down))
+        // Use the same heights on every page and leave room for the two
+        // flower rows and the collapsed distribution at the minimum height.
+        let distributionHeight = WorkbenchLayout.coatSectionHeaderHeight
+            + WorkbenchLayout.controlGap + WorkbenchLayout.tightGap
+        let gridHeight = viewport.height - WorkbenchLayout.coatSectionHeaderHeight - distributionHeight
+            - 2 * WorkbenchLayout.controlGap - WorkbenchLayout.detailBottomInset
+        let insets = labelHeight + WorkbenchLayout.appearanceCardSpacing + 2 * WorkbenchLayout.appearanceCardPadding
+        imageHeight = min(88, max(56, (gridHeight / 2 - insets).rounded(.down)))
+    }
+
+    var spriteSide: CGFloat { imageHeight - 10 }
+    var rowHeight: CGFloat {
+        imageHeight + labelHeight + WorkbenchLayout.appearanceCardSpacing + 2 * WorkbenchLayout.appearanceCardPadding
+    }
+
+    func columns(_ count: Int = 3) -> [GridItem] {
+        Array(repeating: GridItem(.fixed(width), spacing: WorkbenchLayout.columnGap), count: count)
+    }
+}
+
+private struct CoatThumbnailScope: Equatable {
+    let preset: String
+    let frame: String?
+    let palette: String?
+}
+
 private struct CoatThumbnailKey: Equatable {
+    let field: String
+    let scope: CoatThumbnailScope
     let appearance: [String: String]
     let patches: [FurPatch]
     let overlayRevision: Int
+    let retry: Int
+}
+
+private struct CoatThumbnailResult<Value> {
+    let key: CoatThumbnailKey
+    let value: Value?
+    let failed: Bool
+
+    init(key: CoatThumbnailKey, value: Value?, previous: Self?) {
+        self.key = key
+        self.value = value ?? previous?.retained(for: key)
+        failed = value == nil
+    }
+
+    func retained(for request: CoatThumbnailKey) -> Value? {
+        request.scope == key.scope ? value : nil
+    }
 }
 
 private enum FacePart: String, CaseIterable {
@@ -632,14 +798,17 @@ private enum FacePart: String, CaseIterable {
 }
 
 private enum EarEditScope: String, CaseIterable {
-    case both, separate
+    case both, left, right
 
     var title: String {
         switch self {
-        case .both: "左右同时编辑"
-        case .separate: "左右分别编辑"
+        case .both: "双耳一起"
+        case .left: "画面左耳"
+        case .right: "画面右耳"
         }
     }
+
+    var shapeKey: String { self == .both ? "ear" : rawValue + "Ear" }
 }
 
 private enum EyeEditScope: String, CaseIterable {
@@ -670,8 +839,7 @@ private struct PixelStatusBadge: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(PixelBox(corner: 1).fill(color.opacity(0.16)))
-        .overlay(PixelBox(corner: 1).stroke(palette.border, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.16)))
     }
 }
 
@@ -710,10 +878,19 @@ private enum PreviewBackdrop: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .warm: Color(pixelHex: 0xF1E9DC)
+        case .warm: Color(pixelHex: 0xF0E1CC)
         case .gray: Color(pixelHex: 0xC5CAD0)
         case .light: Color(pixelHex: 0xF2F1EE)
         case .dark: Color(pixelHex: 0x424853)
+        }
+    }
+
+    var ditherColors: (light: Color, deep: Color) {
+        switch self {
+        case .warm: (Color(pixelHex: 0xE6CFB2), Color(pixelHex: 0xC4864D).opacity(0.52))
+        case .gray: (Color(pixelHex: 0xB9C2CB), Color(pixelHex: 0xA5B1BF))
+        case .light: (Color(pixelHex: 0xE1DED7), Color(pixelHex: 0xD0CABE))
+        case .dark: (Color(pixelHex: 0x505865), Color(pixelHex: 0x606B7B))
         }
     }
 }
@@ -788,54 +965,77 @@ private struct FurPatchSelection: View {
 }
 
 enum WorkbenchLayout {
-    static let defaultSize = CGSize(width: 880, height: 608)
-    static let minimumSize = CGSize(width: 840, height: 592)
+    static let defaultSize = CGSize(width: 804, height: 520)
+    static let minimumSize = CGSize(width: 780, height: 504)
     static let outerInset: CGFloat = 16
     static let titlebarInset: CGFloat = 6
-    static let panelGap: CGFloat = 12
+    static let panelGap: CGFloat = 10
     static let controlGap: CGFloat = 8
     static let tightGap: CGFloat = 4
-    static let previewWidth: CGFloat = 300
-    static let previewCanvasLimit: CGFloat = 260
+    static let columnGap: CGFloat = 16
+    static let columnHeaderHeight: CGFloat = 30
+    static let previewWidth: CGFloat = 280
+    static let previewCanvasLimit: CGFloat = 248
+    static let detailBottomInset: CGFloat = 6
+    static let coatSectionHeaderHeight: CGFloat = 29
     static let appearanceCardPadding: CGFloat = 4
     static let appearanceCardSpacing: CGFloat = 3
 }
 
 struct WorkbenchView: View {
+    private enum EditorPage {
+        case appearance, wardrobe
+    }
+
     @ObservedObject var state: WorkbenchState
     let preview: WKWebView
     let typingActivity: TypingActivity
     let meetingPage: ((PixelPalette) -> AnyView)?
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("workbenchTheme") private var workbenchTheme = WorkbenchTheme.sand
     @AppStorage(PetUserAddress.defaultsKey) private var savedUserAddress = ""
     @State private var userAddressDraft = ""
     @State private var isEditingUserAddress = false
+    @State private var editorPage = EditorPage.appearance
     @State private var appearancePage = AppearancePage.coat
+    @State private var customEditorStartFailed = false
     @State private var showingBreedPicker = false
     @State private var facePart = FacePart.ears
     @State private var earScope: EarEditScope?
     @State private var eyeScope: EyeEditScope?
-    @State private var coatThumbnails: (key: CoatThumbnailKey, images: [String: NSImage])?
+    @State private var coatThumbnails: CoatThumbnailResult<[String: NSImage]>?
+    @State private var coatCoverageScope: CoatCoverageScope = .face
+    @State private var showingCoatDistribution = false
+    @State private var previousWholeCoverage: String?
+    @State private var expandedCoatLayers: Set<CoatLayer> = []
+    @State private var markingRegion: MarkingRegion?
+    @State private var markingThumbnails: [MarkingRegion: CoatThumbnailResult<MarkingCards>] = [:]
+    @State private var coatLayerThumbnails: [CoatLayer: CoatThumbnailResult<[CoatLayerCard]>] = [:]
+    @State private var coatThumbnailRetries: [String: Int] = [:]
     @State private var showingGuide = false
     @State private var showingAccessoryShop = false
+    @State private var accessoryCategory: AccessoryCategory = .headwear
     @State private var showingFeedback = false
+    @State private var appearanceCard: PetAppearanceShareCard?
+    @State private var showingCardError = false
     @State private var feedbackDraft = FeedbackDraft()
     @State private var previewBackdrop = PreviewBackdrop.warm
     @State private var inspectingTransparency = false
     @State private var showingBackdropChoices = false
-    @State private var showingTypingActions = false
     @State private var showingProfile = false
     @State private var showingDesktopSettings = false
     @State private var showingTypingSummary = false
-    @State private var showingWorkbenchThemes = false
+    @GestureState private var previewPressed = false
 
-    private var palette: PixelPalette { workbenchTheme.windowPalette }
+    private var palette: PixelPalette { workbenchTheme.appearancePalette }
 
     private var appearanceFields: [String: [AppearanceOption]] {
         let frame = state.appearance["frame", default: "CAT"]
         let group = frame == "CAT" && state.appearance["palette"] == "CC01" ? "CAT_ORANGE" : frame
         return state.catalog?.fieldsByFrame[group] ?? [:]
+    }
+
+    private var offersCoatLayers: Bool {
+        state.appearance["frame"] == "CAT" && nativePaleInDistribution != nil && state.offersCoatLayers
     }
 
     private var systemColorScheme: ColorScheme {
@@ -881,26 +1081,39 @@ struct WorkbenchView: View {
         meetingPage != nil && state.showsMeetingRecordings
     }
 
+    private var showsEditor: Bool {
+        !showingDesktopSettings && !showsMeetingPage
+    }
+
+    private var canStartCustomEditor: Bool {
+        showsEditor && editorPage == .appearance && appearancePage == .custom && state.pixelEditor == nil &&
+            state.canExportAppearance && appearanceCard == nil && !showingCardError
+    }
+
     var body: some View {
         ZStack {
             palette.background.ignoresSafeArea()
             VStack(spacing: WorkbenchLayout.controlGap) {
-                topBar.padding(.bottom, 3)
-                Divider()
+                if !showingDesktopSettings {
+                    topBar
+                }
                 ZStack {
                     VStack(spacing: WorkbenchLayout.panelGap) {
-                        HStack(alignment: .top, spacing: 20) {
+                        HStack(alignment: .top, spacing: WorkbenchLayout.columnGap) {
                             previewPanel
                             detailPane
                         }
                         .frame(maxHeight: .infinity)
                         footer
                     }
-                    .opacity(showsMeetingPage ? 0 : 1)
-                    .allowsHitTesting(!showsMeetingPage)
-                    .accessibilityHidden(showsMeetingPage)
+                    .opacity(showsEditor ? 1 : 0)
+                    .allowsHitTesting(showsEditor)
+                    .accessibilityHidden(!showsEditor)
+                    .disabled(!showsEditor)
 
-                    if showsMeetingPage, let meetingPage {
+                    if showingDesktopSettings {
+                        desktopSettingsPage
+                    } else if showsMeetingPage, let meetingPage {
                         PixelPanel(palette: palette, padding: 0) {
                             meetingPage(palette)
                         }
@@ -913,15 +1126,9 @@ struct WorkbenchView: View {
             .padding(.bottom, WorkbenchLayout.panelGap)
         }
         .font(WorkbenchTypography.body())
-        .environment(\.workbenchChrome, true)
-        .environment(\.usesWorkbenchWindowStyle, true)
         .sheet(isPresented: $showingGuide) {
             WorkbenchGuideSheet(palette: palette, recordingAvailable: meetingPage != nil,
                                 opensOnRecording: showsMeetingPage)
-                .workbenchCompanionStyle(workbenchTheme)
-        }
-        .sheet(isPresented: $showingBreedPicker) {
-            breedPickerSheet
                 .workbenchCompanionStyle(workbenchTheme)
         }
         .sheet(isPresented: $showingAccessoryShop) {
@@ -931,24 +1138,45 @@ struct WorkbenchView: View {
             FeedbackSheet(draft: $feedbackDraft, palette: palette)
                 .workbenchCompanionStyle(workbenchTheme)
         }
-        .environment(\.workbenchTheme, workbenchTheme)
-        .preferredColorScheme(.light)
+        .sheet(item: $appearanceCard) { card in
+            PetAppearanceCardSheet(card: card, palette: palette)
+                .workbenchCompanionStyle(workbenchTheme)
+        }
+        .alert("无法生成小猫卡片", isPresented: $showingCardError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请等预览加载完成后再试。")
+        }
+        .workbenchCompanionStyle(workbenchTheme)
+        .onChange(of: state.petSize) { state.setSize($0) }
+        .onChange(of: canStartCustomEditor) { ready in
+            if ready && !customEditorStartFailed { startCustomEditor() }
+        }
     }
 
     private var topBar: some View {
         HStack(spacing: WorkbenchLayout.controlGap) {
-            helpMenu
             if meetingPage != nil {
                 pageNavigation.fixedSize()
             }
-            Color.clear
-                .frame(minWidth: 32, maxWidth: .infinity)
-                .frame(height: 32)
-                .overlay { WindowDragArea() }
-                .accessibilityHidden(true)
-            headerActions
-                .fixedSize(horizontal: true, vertical: false)
+            headerDragArea(height: meetingPage == nil ? 10 : 32)
+            if showsMeetingPage {
+                headerActions.fixedSize(horizontal: true, vertical: false)
+            }
         }
+        .background {
+            if meetingPage != nil {
+                palette.backgroundAlt.padding(.horizontal, -WorkbenchLayout.outerInset)
+            }
+        }
+    }
+
+    private func headerDragArea(height: CGFloat = 32) -> some View {
+        Color.clear
+            .frame(minWidth: 32, maxWidth: .infinity)
+            .frame(height: height)
+            .overlay { WindowDragArea() }
+            .accessibilityHidden(true)
     }
 
     private var pageNavigation: some View {
@@ -956,11 +1184,11 @@ struct WorkbenchView: View {
             Button {
                 state.showsMeetingRecordings = false
             } label: {
-                entryLabel("外观设置", glyph: .workbenchCat, selected: !showsMeetingPage)
+                entryLabel("工作台", glyph: .workbenchCat, selected: !showsMeetingPage)
             }
             .workbenchButton(palette: palette, selected: !showsMeetingPage)
             .keyboardShortcut("1", modifiers: .command)
-            .help("外观设置（⌘1）")
+            .help("工作台（⌘1）")
             .accessibilityAddTraits(showsMeetingPage ? [] : .isSelected)
             .accessibilityIdentifier("workbench-page-appearance")
 
@@ -977,59 +1205,12 @@ struct WorkbenchView: View {
         }
     }
 
-    private func entryLabel(_ title: String, glyph: PixelIconKind, selected: Bool = false) -> some View {
+    private func entryLabel(_ title: String, glyph: PixelIconKind, selected: Bool = false, iconSize: CGFloat = 12) -> some View {
         HStack(spacing: 6) {
-            PixelGlyph(kind: glyph, color: selected ? palette.accentDeep : palette.inkSoft, size: 12)
+            PixelGlyph(kind: glyph, color: selected ? palette.accentDeep : palette.inkSoft, size: iconSize)
             Text(title)
         }
         .fixedSize()
-    }
-
-    private var workbenchThemeMenu: some View {
-        Button {
-            showingWorkbenchThemes.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                themeSwatch(workbenchTheme)
-                Text("工作台配色")
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-            }
-            .fixedSize()
-        }
-        .workbenchButton(palette: palette)
-        .accessibilityIdentifier("workbench-theme")
-        .accessibilityValue(workbenchTheme.title)
-        .popover(isPresented: $showingWorkbenchThemes, arrowEdge: .bottom) {
-            VStack(spacing: 5) {
-                ForEach(WorkbenchTheme.allCases) { theme in
-                    let selected = workbenchTheme == theme
-                    Button {
-                        showingWorkbenchThemes = false
-                        workbenchTheme = theme
-                    } label: {
-                        HStack(spacing: 6) {
-                            themeSwatch(theme)
-                            Text(theme.title)
-                            Spacer()
-                            actionSelectionMark(selected)
-                        }
-                    }
-                    .workbenchButton(palette: palette, selected: selected)
-                    .accessibilityIdentifier("workbench-theme-\(theme.rawValue)")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .frame(width: 150)
-            .padding(9)
-        }
-    }
-
-    private func themeSwatch(_ theme: WorkbenchTheme) -> some View {
-        let colors = theme.windowPalette
-        return RoundedRectangle(cornerRadius: 2)
-            .fill(colors.panelDeep)
-            .frame(width: 11, height: 11)
-            .accessibilityHidden(true)
     }
 
     private var headerActions: some View {
@@ -1046,28 +1227,19 @@ struct WorkbenchView: View {
                     .accessibilityIdentifier("workbench-available-update")
             }
 
-            Button(hasUpdate ? "安装并重启" : "检查更新") {
+            Button {
                 if hasUpdate {
                     state.installUpdate()
                 } else {
                     state.checkUpdate?()
                 }
+            } label: {
+                entryLabel(hasUpdate ? "安装并重启" : "检查更新", glyph: hasUpdate ? .workbenchApply : .workbenchRefresh, iconSize: 16)
+                    .frame(minHeight: 22)
             }
-            .workbenchButton(palette: palette, prominent: hasUpdate, quiet: !hasUpdate)
-            .disabled(!hasUpdate && (state.checkUpdate == nil || state.updateSessionInProgress))
+            .workbenchButton(palette: palette, prominent: hasUpdate)
+            .disabled(state.updateSessionInProgress || (!hasUpdate && state.checkUpdate == nil))
             .accessibilityIdentifier(hasUpdate ? "workbench-install-update" : "workbench-check-update")
-
-            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                Text("v\(version)")
-                    .font(WorkbenchTypography.supporting())
-                    .foregroundStyle(palette.inkSoft)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 72)
-                    .help("当前版本 v\(version)")
-            }
-
-            workbenchThemeMenu
         }
     }
 
@@ -1080,7 +1252,7 @@ struct WorkbenchView: View {
         } label: {
             HStack(spacing: 6) {
                 Text("帮助")
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                PixelGlyph(kind: .workbenchChevronDown, color: palette.inkSoft, size: 12)
             }
             .fixedSize()
         }
@@ -1091,64 +1263,72 @@ struct WorkbenchView: View {
         .accessibilityIdentifier("workbench-help")
     }
 
-    private var previewPanel: some View {
-        let canvasInk = previewBackdrop == .dark && !inspectingTransparency ? Color.white :
-            inspectingTransparency ? checkerPalette.ink : palette.ink
-        return VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
-            HStack {
-                Text("预览").font(WorkbenchTypography.sectionTitle)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 6)
-                exportPNGButton(id: "preview-export-png")
-                previewBackdropControls
-            }
+    private var editingPreview: Bool {
+        state.pixelEditor != nil || state.customMode == .patches
+    }
 
-            VStack(spacing: WorkbenchLayout.tightGap) {
+    private var previewPanel: some View {
+        VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+            HStack(spacing: 6) {
+                PixelGlyph(kind: .workbenchImage, color: palette.inkSoft, size: 15)
+                Text("预览").font(PixelFont.font(16))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("workbench-preview-heading")
+                Spacer(minLength: 6)
+                Button(action: makeAppearanceCard) {
+                    entryLabel("分享", glyph: .workbenchShare)
+                }
+                .workbenchButton(palette: palette)
+                .disabled(!state.canExportAppearance)
+                .help("用当前预览生成可保存和分享的小猫卡片")
+                .accessibilityIdentifier("preview-analysis")
+            }
+            .frame(height: WorkbenchLayout.columnHeaderHeight)
+
+            VStack(spacing: 10) {
                 HStack(spacing: WorkbenchLayout.controlGap) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.appearance["name"].flatMap { $0.isEmpty ? nil : $0 } ?? "未命名")
-                            .font(WorkbenchTypography.pageTitle)
-                            .lineLimit(1)
-                        if let breed = state.catalog?.presets.first(where: { $0.id == state.preset })?.name,
-                           breed != state.appearance["name"] {
-                            Text(breed).font(WorkbenchTypography.body()).lineLimit(1).opacity(0.8)
+                    Button { showingProfile.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Text(state.previewPetName)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            PixelGlyph(kind: .workbenchProfile, color: palette.inkSoft, size: 15)
+                                .fixedSize()
+                                .accessibilityHidden(true)
                         }
                     }
+                    .workbenchButton(palette: palette)
+                    .help("查看或编辑小猫档案")
+                    .accessibilityLabel("\(state.previewPetName)的档案")
+                    .accessibilityIdentifier("workbench-profile")
+                    .layoutPriority(1)
+                    .popover(isPresented: $showingProfile, arrowEdge: .bottom) {
+                        namePanel.frame(width: 340).padding(10)
+                    }
+                    .onChange(of: showingProfile) { open in
+                        if !open { discardUserAddressEdit() }
+                    }
                     Spacer(minLength: 4)
-                    Button("档案") { showingProfile.toggle() }
-                        .workbenchButton(palette: palette)
-                        .accessibilityIdentifier("workbench-profile")
-                        .popover(isPresented: $showingProfile, arrowEdge: .bottom) {
-                            namePanel.frame(width: 340).padding(10)
-                        }
+                    previewBackdropControls.fixedSize()
                 }
-                .foregroundStyle(canvasInk)
-                .padding(.horizontal, 6)
+                .foregroundStyle(palette.ink)
 
                 previewStage
-
-                previewActionControls
-                    .disabled(state.pixelEditor != nil || state.editingCustom || state.applying || state.loadingCustom)
             }
-            .padding(10)
+            .padding(12)
             .background {
-                if inspectingTransparency {
-                    PixelChecker(even: checkerPalette.panelAlt, odd: checkerPalette.panelDeep, cell: 12)
-                } else {
-                    previewBackdrop.color
-                }
+                RoundedRectangle(cornerRadius: 16).fill(palette.panel)
+                    .shadow(color: palette.shadow.opacity(0.13), radius: 9, y: 4)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
         }
         .foregroundStyle(palette.ink)
         .frame(width: WorkbenchLayout.previewWidth)
     }
 
     private var previewStage: some View {
-        let editing = state.pixelEditor != nil || state.customMode == .patches
-        let limit: CGFloat = editing ? 288 : WorkbenchLayout.previewCanvasLimit
+        let editing = editingPreview
         return GeometryReader { geometry in
-            let side = max(1, min(limit, geometry.size.width, geometry.size.height))
+            let side = max(1, min(WorkbenchLayout.previewCanvasLimit, geometry.size.width, geometry.size.height))
             SpritePreview(web: preview)
                 .frame(width: side, height: side)
                 .accessibilityLabel("桌宠动作预览")
@@ -1164,6 +1344,47 @@ struct WorkbenchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(editing)
                 .disabled(state.editingCustom || state.applying)
+        }
+        .background {
+            if inspectingTransparency {
+                PixelChecker(even: checkerPalette.panelAlt, odd: checkerPalette.panelDeep, cell: 12)
+            } else {
+                previewBackdrop.color
+                if !editing {
+                    WorkbenchPreviewDither(colors: previewBackdrop.ditherColors)
+                }
+            }
+        }
+        .overlay {
+            WorkbenchCornerPixels(color: previewBackdrop == .dark ? .white : palette.accentDeep,
+                                  active: previewPressed && !editing)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($previewPressed) { _, active, _ in
+            active = true
+        }, including: editing ? .none : .all)
+    }
+
+    private func makeAppearanceCard() {
+        let breed = state.catalog?.presets.first(where: { $0.id == state.preset })?.name
+        let name = state.appearance["name", default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = name.isEmpty ? breed ?? "我的小猫" : name
+        let coatOptions = appearanceFields["coat"] ?? []
+        let coat = (currentCoatCards + coatOptions).first { $0.id == selectedCoat }?.name
+        let selectedPigments = coatOptions.first { $0.id == selectedCoat }?.colors ?? []
+        let pigments = selectedPigments.isEmpty ? nativeCatPreset?.colors ?? [] : selectedPigments
+        let portrait = PetSharePortrait(headwear: state.appearance["accessory"],
+                                        eyewear: state.appearance["eyeAccessory"],
+                                        eyewearSide: state.appearance["eyeAccessorySide"])
+        state.captureAppearance { data in
+            guard let data, let sprite = NSImage(data: data),
+                  let card = PetAppearanceShareCard.make(sprite: sprite, title: title,
+                                                        breed: breed, coat: coat, pigments: pigments, portrait: portrait) else {
+                showingCardError = true
+                return
+            }
+            appearanceCard = card
         }
     }
 
@@ -1182,9 +1403,9 @@ struct WorkbenchView: View {
             showingBackdropChoices.toggle()
         } label: {
             HStack(spacing: 6) {
-                backdropSwatch(inspectingTransparency ? nil : previewBackdrop)
+                backdropIcon(inspectingTransparency ? nil : previewBackdrop)
                 Text("背景")
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                PixelGlyph(kind: .workbenchChevronDown, color: palette.inkSoft, size: 12)
             }
         }
         .workbenchButton(palette: palette)
@@ -1215,7 +1436,7 @@ struct WorkbenchView: View {
             showingBackdropChoices = false
         } label: {
             HStack(spacing: 6) {
-                backdropSwatch(backdrop)
+                backdropIcon(backdrop)
                 Text(title)
                 Spacer()
                 actionSelectionMark(selected)
@@ -1226,54 +1447,46 @@ struct WorkbenchView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func backdropSwatch(_ backdrop: PreviewBackdrop?) -> some View {
-        Group {
-            if let backdrop {
-                backdrop.color
-            } else {
-                PixelChecker(even: checkerPalette.panelAlt, odd: checkerPalette.panelDeep, cell: 3)
+    private func backdropIcon(_ backdrop: PreviewBackdrop?) -> some View {
+        WorkbenchSteppedShape(step: 1)
+            .fill(palette.inkSoft)
+            .overlay {
+                Group {
+                    if let backdrop {
+                        backdrop.color
+                    } else {
+                        PixelChecker(even: palette.panel, odd: palette.borderSoft, cell: 3)
+                    }
+                }
+                .clipShape(PixelBox(corner: 1))
+                .padding(1)
             }
-        }
-        .frame(width: 11, height: 11)
-        .clipShape(RoundedRectangle(cornerRadius: 2))
-        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(palette.border, lineWidth: 1))
-        .accessibilityHidden(true)
+            .frame(width: 12, height: 12)
+            .accessibilityHidden(true)
     }
 
-    private var previewActionControls: some View {
+    private var previewActionSettings: some View {
         HStack(spacing: WorkbenchLayout.controlGap) {
-            previewActionButton("待机", action: "sit", inToolbar: true)
-            if state.appearance["frame"] == "CAT" {
-                typingPreviewMenu
-                listeningPreviewControls
-            } else {
-                previewActionButton("打字", action: "typing", id: "typing-mode", inToolbar: true)
+            Text("预览动作")
+            Spacer(minLength: 8)
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                previewActionButton("待机", action: "sit")
+                if state.appearance["frame"] == "CAT" {
+                    typingPreviewMenu
+                    listeningPreviewControls
+                } else {
+                    previewActionButton("打字", action: "typing", id: "typing-mode")
+                }
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(WorkbenchLayout.tightGap)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 16)
-            if reduceTransparency {
-                shape.fill(palette.panel)
-            } else {
-                shape.fill(.regularMaterial)
-                    .overlay {
-                        shape.fill(LinearGradient(colors: [.white.opacity(0.86), .white.opacity(0.5),
-                                                          .white.opacity(0.72)],
-                                                  startPoint: .top, endPoint: .bottom))
-                    }
-                    .overlay(shape.strokeBorder(.white.opacity(0.92), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.075), radius: 2, y: 2)
-            }
-        }
+        .disabled(state.pixelEditor != nil || state.editingCustom || state.applying || state.loadingCustom)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("预览动作")
+        .accessibilityIdentifier("settings-preview-actions")
     }
 
     private var listeningPreviewControls: some View {
         HStack(spacing: 0) {
-            previewActionButton("听音乐", action: "listening", inToolbar: true)
+            previewActionButton("听音乐", action: "listening")
             if let colors = appearanceFields["headphoneColor"], !colors.isEmpty {
                 Menu {
                     Picker("耳机颜色", selection: appearanceBinding("headphoneColor")) {
@@ -1302,41 +1515,37 @@ struct WorkbenchView: View {
     }
 
     private var typingPreviewMenu: some View {
-        Button {
-            showingTypingActions.toggle()
+        Menu {
+            ForEach(typingActions, id: \.0) { action, title in
+                Button { selectPreviewAction(action) } label: {
+                    if state.action == action {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
+                }
+                .accessibilityIdentifier("preview-action-\(action)")
+            }
         } label: {
             HStack(spacing: 4) {
                 Text(typingActionTitle).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
+            .fixedSize()
         }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
         .workbenchButton(palette: palette, selected: typingIsSelected, quiet: true)
         .accessibilityIdentifier("preview-action-typing-mode")
         .accessibilityAddTraits(typingIsSelected ? .isSelected : [])
-        .popover(isPresented: $showingTypingActions, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(typingActions, id: \.0) { action, title in
-                    previewActionButton(title, action: action) { showingTypingActions = false }
-                }
-            }
-            .padding(9)
-        }
     }
 
-    private func previewActionButton(_ title: String, action: String, id: String? = nil,
-                                     inToolbar: Bool = false, completion: (() -> Void)? = nil) -> some View {
+    private func previewActionButton(_ title: String, action: String, id: String? = nil) -> some View {
         let selected = state.action == action
-        return Button {
-            selectPreviewAction(action)
-            completion?()
-        } label: {
-            HStack(spacing: 5) {
-                if !inToolbar { actionSelectionMark(selected) }
-                Text(title)
-            }
-            .fixedSize()
+        return Button { selectPreviewAction(action) } label: {
+            Text(title).fixedSize()
         }
-        .workbenchButton(palette: palette, selected: selected, quiet: inToolbar)
+        .workbenchButton(palette: palette, selected: selected, quiet: true)
         .accessibilityIdentifier("preview-action-\(id ?? action)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -1344,46 +1553,72 @@ struct WorkbenchView: View {
     @ViewBuilder
     private func actionSelectionMark(_ selected: Bool) -> some View {
         if selected {
-            Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(palette.accentDeep)
-                .accessibilityHidden(true)
+            PixelGlyph(kind: .check, color: palette.accentDeep, size: 10)
         }
     }
 
     private enum DetailAnchor {
-        case appearance, customActions, pixelEditor
+        case appearance, wardrobe, pixelEditor, coatDistribution
     }
 
     @ViewBuilder
     private var detailPane: some View {
         if state.catalog != nil {
-            ScrollViewReader { scroll in
-                ScrollView(.vertical) {
+            let isCat = state.appearance["frame", default: "CAT"] == "CAT"
+            let wardrobe = isCat && editorPage == .wardrobe
+            let coatLayersAvailable = offersCoatLayers
+            VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+                if state.pixelEditor == nil || appearancePage == .custom {
                     Group {
-                        if state.pixelEditor != nil {
-                            PixelPanel(palette: palette) {
-                                pixelEditorControls.frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .id(DetailAnchor.pixelEditor)
+                        if isCat { editorHeader }
+                        if wardrobe {
+                            wardrobeNavigation
                         } else {
-                            appearancePanel.id(DetailAnchor.appearance)
+                            appearanceNavigation(isCat: isCat)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.bottom, 6)
+                    .disabled(state.editingCustom || state.loadingCustom || state.applying || state.exportingAppearance)
                 }
-                .onChange(of: appearancePage) { _ in
-                    scroll.scrollTo(DetailAnchor.appearance, anchor: .top)
-                }
-                .onChange(of: customExpanded) { expanded in
-                    if expanded { scroll.scrollTo(DetailAnchor.customActions, anchor: .bottom) }
-                }
-                .onChange(of: state.pixelEditor != nil) { editing in
-                    if editing {
-                        scroll.scrollTo(DetailAnchor.pixelEditor, anchor: .top)
-                    } else if customExpanded {
-                        scroll.scrollTo(DetailAnchor.customActions, anchor: .bottom)
+                GeometryReader { viewport in
+                    let card = AppearanceCardSize(in: viewport.size)
+                    ScrollViewReader { scroll in
+                        ScrollView(.vertical) {
+                            Group {
+                                if let editor = state.pixelEditor, appearancePage != .custom {
+                                    PixelPanel(palette: palette) {
+                                        standalonePixelEditorControls(editor).frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .id(DetailAnchor.pixelEditor)
+                                } else if wardrobe {
+                                    accessoryPanel(appearanceFields)
+                                        .id(DetailAnchor.wardrobe)
+                                        .disabled(state.loadingCustom || state.applying || state.choosingBreed)
+                                } else {
+                                    appearancePanel(card: card, coatLayersAvailable: coatLayersAvailable)
+                                        .id(DetailAnchor.appearance)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .padding(.bottom, WorkbenchLayout.detailBottomInset)
+                        }
+                        .onChange(of: appearancePage) { _ in
+                            scroll.scrollTo(DetailAnchor.appearance, anchor: .top)
+                        }
+                        .onChange(of: wardrobe) { active in
+                            scroll.scrollTo(active ? DetailAnchor.wardrobe : DetailAnchor.appearance, anchor: .top)
+                        }
+                        .onChange(of: showingCoatDistribution) { expanded in
+                            if expanded { scroll.scrollTo(DetailAnchor.coatDistribution, anchor: .top) }
+                        }
+                        .onChange(of: state.pixelEditor != nil) { editing in
+                            if appearancePage != .custom {
+                                scroll.scrollTo(editing ? DetailAnchor.pixelEditor : DetailAnchor.appearance, anchor: .top)
+                            }
+                        }
+                    }
+                    .sheet(isPresented: $showingBreedPicker) {
+                        breedPickerSheet(card: card)
+                            .workbenchCompanionStyle(workbenchTheme)
                     }
                 }
             }
@@ -1398,6 +1633,39 @@ struct WorkbenchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    private var editorHeader: some View {
+        HStack(spacing: WorkbenchLayout.controlGap) {
+            editorTab("形象", glyph: .workbenchCat, page: .appearance)
+                .accessibilityIdentifier("workbench-editor-appearance")
+            editorTab("衣柜", glyph: .workbenchWardrobe, page: .wardrobe)
+                .accessibilityIdentifier("workbench-editor-wardrobe")
+            Spacer(minLength: 8)
+            if editorPage == .wardrobe {
+                accessoryShopButton
+            } else {
+                breedPickerButton
+            }
+        }
+        .frame(height: WorkbenchLayout.columnHeaderHeight)
+        .disabled(state.choosingBreed)
+    }
+
+    private func editorTab(_ title: String, glyph: PixelIconKind, page: EditorPage) -> some View {
+        let selected = editorPage == page
+        return Button {
+            guard !selected else { return }
+            afterFinishingPixelEditing {
+                customEditorStartFailed = false
+                editorPage = page
+            }
+        } label: {
+            entryLabel(title, glyph: glyph, selected: selected)
+        }
+        .workbenchButton(palette: palette, selected: selected, quiet: true)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func sectionTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1605,6 +1873,10 @@ struct WorkbenchView: View {
                         }
                     }
                 }
+
+                userAddressField
+                    .padding(9)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.panelAlt))
             }
         }
     }
@@ -1631,73 +1903,56 @@ struct WorkbenchView: View {
     @State private var savingAppearance = false
     @State private var customName = ""
 
-    @State private var customExpanded = false
-
-    private var customAppearanceSection: some View {
+    private var customAppearanceContent: some View {
         let count = state.customPresets.count
         return VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
-            Button {
-                customExpanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: customExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 10)
-                        .accessibilityHidden(true)
-                    Text("自定义外观")
-                    if count > 0 {
-                        Text(count.formatted())
-                            .font(WorkbenchTypography.supporting())
-                            .monospacedDigit()
-                    }
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(palette.inkSoft)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                entryLabel(state.pixelEditor?.isFurOnly == true ? "毛色画笔" : "像素编辑器",
+                           glyph: .workbenchBrush, selected: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button("存为形象") { savingAppearance.toggle() }
+                    .workbenchButton(palette: palette)
+                    .accessibilityIdentifier("save-custom-appearance")
+                exportPNGButton(id: "export-appearance")
             }
-            .workbenchButton(palette: palette, quiet: true)
-            .accessibilityLabel(customExpanded ? "收起自定义外观" : "展开自定义外观")
-            .accessibilityValue(count > 0 ? "\(count) 个已保存形象" : "")
-            .accessibilityIdentifier("custom-appearance-toggle")
+            .padding(.bottom, WorkbenchLayout.tightGap)
 
-            if customExpanded {
-                HStack(spacing: WorkbenchLayout.controlGap) {
-                    pixelEditorControls
-                    Spacer(minLength: 0)
-                    Button("存为形象") { savingAppearance.toggle() }
+            if savingAppearance {
+                saveAppearanceForm
+            }
+            if let editor = state.pixelEditor {
+                PixelEditorTools(model: editor, palette: palette)
+            } else if customEditorStartFailed {
+                Button("重试加载画布", action: startCustomEditor)
+                    .workbenchButton(palette: palette)
+                    .disabled(!canStartCustomEditor)
+            } else {
+                ProgressView("正在加载画布…")
+                    .controlSize(.small)
+            }
+            if count > 0 || state.customSelected != nil || state.hasPendingBrush {
+                PixelDivider(palette: palette)
+                HStack {
+                    Text(count > 0 ? "已保存形象 \(count.formatted())" : "当前笔迹")
+                        .font(WorkbenchTypography.supporting())
+                        .foregroundStyle(palette.inkSoft)
+                    Spacer()
+                    if state.customSelected != nil || state.hasPendingBrush {
+                        Button("取消笔迹叠加") {
+                            afterFinishingPixelEditing { state.clearCustom() }
+                        }
                         .workbenchButton(palette: palette)
-                        .accessibilityIdentifier("save-custom-appearance")
-                    exportPNGButton(id: "export-appearance")
-                }
-                .padding(.bottom, WorkbenchLayout.tightGap)
-                .id(DetailAnchor.customActions)
-
-                if savingAppearance && (appearancePage != .photo || !state.hasPhotoResult) {
-                    saveAppearanceForm
-                }
-                if !state.customPresets.isEmpty || state.customSelected != nil || state.hasPendingBrush {
-                    PixelDivider(palette: palette)
-                    HStack {
-                        Text(!state.customPresets.isEmpty ? "已保存形象" : "当前笔迹")
-                            .font(WorkbenchTypography.supporting())
-                            .foregroundStyle(palette.inkSoft)
-                        Spacer()
-                        if state.customSelected != nil || state.hasPendingBrush {
-                            Button("取消笔迹叠加") { state.clearCustom() }
-                                .workbenchButton(palette: palette)
-                                .disabled(state.pixelEditor != nil)
-                        }
                     }
-                    LazyVGrid(columns: presetColumns, alignment: .leading, spacing: 8) {
-                        ForEach(state.customPresets) { preset in
-                            customChip(preset)
-                        }
+                }
+                LazyVGrid(columns: presetColumns, alignment: .leading, spacing: 8) {
+                    ForEach(state.customPresets) { preset in
+                        customChip(preset)
                     }
-                    .disabled(state.pixelEditor != nil)
                 }
             }
         }
-        .disabled(customExpanded && (state.editingCustom || state.loadingCustom || state.applying))
+        .disabled(state.applying || state.exportingAppearance || state.choosingBreed)
     }
 
     private var photoGenerator: some View {
@@ -1762,7 +2017,7 @@ struct WorkbenchView: View {
                     Button("调整毛色") { appearancePage = .coat }
                         .workbenchButton(palette: palette)
                         .accessibilityIdentifier("photo-result-appearance")
-                    Button("毛色画笔") { state.changeCustomMode(.brush) }
+                    Button("毛色画笔") { state.changeCustomMode(.brush) { _ in } }
                         .workbenchButton(palette: palette, prominent: true)
                         .accessibilityIdentifier("photo-result-brush")
                     Button("存为形象") { savingAppearance.toggle() }
@@ -1780,20 +2035,24 @@ struct WorkbenchView: View {
     private func photoEarControls(_ shapes: [AppearanceOption], catalog: AppearanceCatalog) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             earShapeRow(shapes, identifierPrefix: "photo-ear-shape")
-            DisclosureGroup("耳斑") {
-                HStack(alignment: .top, spacing: 10) {
-                    photoEarMark("画面左耳斑", side: "left", catalog: catalog)
-                    photoEarMark("画面右耳斑", side: "right", catalog: catalog)
-                }
-                .padding(.top, 6)
-            }
-            .font(WorkbenchTypography.body())
-            .foregroundStyle(palette.ink)
+            photoEarMarks(catalog)
         }
     }
 
-    private func earShapeControls(_ options: [AppearanceOption]) -> some View {
-        let scope = earScope ?? (earShapeValue("left") == earShapeValue("right") ? .both : .separate)
+    private func photoEarMarks(_ catalog: AppearanceCatalog) -> some View {
+        DisclosureGroup("耳斑") {
+            HStack(alignment: .top, spacing: 10) {
+                photoEarMark("画面左耳斑", side: "left", catalog: catalog)
+                photoEarMark("画面右耳斑", side: "right", catalog: catalog)
+            }
+            .padding(.top, 6)
+        }
+        .font(WorkbenchTypography.body())
+        .foregroundStyle(palette.ink)
+    }
+
+    private func earShapeControls(_ options: [AppearanceOption], colors: [AppearanceOption]?, size: AppearanceCardSize) -> some View {
+        let scope = earScope ?? (earShapeValue("left") == earShapeValue("right") ? .both : .left)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
                 ForEach(EarEditScope.allCases, id: \.self) { option in
@@ -1801,35 +2060,41 @@ struct WorkbenchView: View {
                         .accessibilityIdentifier("ear-scope-\(option.rawValue)")
                 }
                 Spacer(minLength: 0)
-            }
-            if scope == .both {
-                let mixed = "左右不同，选定后统一"
-                let selection = Binding(
-                    get: {
-                        let left = earShapeValue("left")
-                        return left == earShapeValue("right") ? left : ""
-                    },
-                    set: { value in
-                        var appearance = state.appearance
-                        appearance["ear"] = value
-                        appearance["leftEar"] = value
-                        appearance["rightEar"] = value
-                        state.appearance = appearance
-                        state.refresh()
-                    }
-                )
-                VStack(alignment: .leading, spacing: 4) {
-                    profileLabel("双耳耳型")
-                    PixelSelect(options: options.map { ($0.id, $0.name) }, selection: selection,
-                                palette: palette, placeholder: mixed)
-                        .accessibilityLabel("双耳耳型")
-                        .accessibilityValue(options.first { $0.id == selection.wrappedValue }?.name ?? mixed)
-                        .accessibilityIdentifier("ear-shape-both")
+                if let colors {
+                    Text("内耳色").foregroundStyle(palette.inkSoft)
+                    PixelColorSelect(title: "内耳色", options: colors,
+                                     defaultSwatch: WBTheme.swatchColors(naturalSwatches["earColor"].map { [$0] }),
+                                     palette: palette, selection: appearanceBinding("earColor"), compact: true)
+                        .accessibilityIdentifier("ear-color-picker")
                 }
-            } else {
-                earShapeRow(options, identifierPrefix: "ear-shape")
             }
+            partChoices(nil, key: scope.shapeKey, options: options, size: size,
+                        selection: earShapeSelection(scope), thumbnail: .headPart)
         }
+    }
+
+    private func earShapeSelection(_ scope: EarEditScope) -> Binding<String> {
+        Binding(
+            get: {
+                if scope != .both { return earShapeValue(scope.rawValue) }
+                let left = earShapeValue("left")
+                return left == earShapeValue("right") ? left : ""
+            },
+            set: { value in
+                // Keep the active scope when the first edit makes a mixed pair.
+                earScope = scope
+                guard scope == .both else {
+                    appearanceBinding(scope.shapeKey).wrappedValue = value
+                    return
+                }
+                var appearance = state.appearance
+                appearance["ear"] = value
+                appearance["leftEar"] = value
+                appearance["rightEar"] = value
+                state.appearance = appearance
+                state.refresh()
+            }
+        )
     }
 
     private func earShapeValue(_ side: String) -> String {
@@ -1890,8 +2155,7 @@ struct WorkbenchView: View {
 
     private var saveAppearanceForm: some View {
         HStack(spacing: 8) {
-            TextField("形象名称", text: $customName)
-                .textFieldStyle(.roundedBorder)
+            PixelTextField(text: $customName, placeholder: "形象名称", palette: palette)
                 .onSubmit(saveCurrentAppearance)
                 .accessibilityIdentifier("custom-appearance-name")
             Button("保存", action: saveCurrentAppearance)
@@ -1900,38 +2164,38 @@ struct WorkbenchView: View {
         }
     }
 
-    private var pixelEditorControls: some View {
+    private func standalonePixelEditorControls(_ editor: PixelEditorModel) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let editor = state.pixelEditor {
-                HStack {
-                    if !editor.isFurOnly {
-                        entryLabel("像素编辑器", glyph: .workbenchBrush, selected: true)
-                        Spacer(minLength: 8)
-                    } else {
-                        Text("毛色画笔")
-                            .font(WorkbenchTypography.sectionTitle)
-                            .foregroundStyle(palette.ink)
-                        Spacer(minLength: 8)
-                    }
-                    Button("完成编辑") { state.changeCustomMode(nil) }
-                        .workbenchButton(palette: palette, prominent: editor.isFurOnly)
-                        .accessibilityIdentifier("finish-pixel-editing")
-                }
-                PixelEditorTools(model: editor, palette: palette)
-                Text(editor.isFurOnly
-                     ? "点小地图切换部位。画笔只改可见毛发，恢复原毛色可擦掉笔迹。"
-                     : "点小地图切换部位，在左侧逐格点绘。完成编辑后可预览动作。")
-                    .font(WorkbenchTypography.supporting())
-                    .foregroundStyle(palette.inkSoft)
-            } else {
-                Button {
-                    state.changeCustomMode(.brush)
-                } label: {
-                    entryLabel("像素编辑器", glyph: .workbenchBrush)
-                }
-                .workbenchButton(palette: palette)
-                .accessibilityIdentifier("custom-appearance-brush")
+            HStack {
+                Text(editor.isFurOnly ? "毛色画笔" : "像素编辑器")
+                    .font(WorkbenchTypography.sectionTitle)
+                    .foregroundStyle(palette.ink)
+                Spacer(minLength: 8)
+                Button("完成编辑") { state.changeCustomMode(nil) { _ in } }
+                    .workbenchButton(palette: palette, prominent: editor.isFurOnly)
+                    .accessibilityIdentifier("finish-pixel-editing")
             }
+            PixelEditorTools(model: editor, palette: palette)
+            Text(editor.isFurOnly
+                 ? "点小地图切换部位。画笔只改可见毛发，恢复原毛色可擦掉笔迹。"
+                 : "点小地图切换部位，在左侧逐格点绘。完成编辑后可预览动作。")
+                .font(WorkbenchTypography.supporting())
+                .foregroundStyle(palette.inkSoft)
+        }
+    }
+
+    private func startCustomEditor() {
+        guard canStartCustomEditor else { return }
+        customEditorStartFailed = false
+        state.changeCustomMode(.brush) { opened in
+            customEditorStartFailed = !opened
+        }
+    }
+
+    private func afterFinishingPixelEditing(_ action: @escaping () -> Void) {
+        guard state.pixelEditor != nil else { action(); return }
+        state.changeCustomMode(nil) { staged in
+            if staged { action() }
         }
     }
 
@@ -1946,34 +2210,25 @@ struct WorkbenchView: View {
 
     private func customChip(_ preset: CustomPresetInfo) -> some View {
         let selected = state.customSelected == preset.id
-        return ZStack(alignment: .topTrailing) {
+        return HStack(spacing: 4) {
             Button {
-                state.chooseCustom(preset)
+                afterFinishingPixelEditing { state.chooseCustom(preset) }
             } label: {
-            HStack(spacing: 6) {
-                if let image = NSImage(contentsOf: preset.url) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.none)
-                        .frame(width: 22, height: 22)
+                HStack(spacing: 6) {
+                    if let image = NSImage(contentsOf: preset.url) {
+                        previewTile(image, side: 22)
+                    }
+                    WorkbenchCardLabel(title: preset.name).lineLimit(1)
+                    Spacer(minLength: 2)
+                    if selected {
+                        PixelGlyph(kind: .check, color: palette.green, size: 10)
+                    }
                 }
-                Text(preset.name)
-                    .font(WorkbenchTypography.body())
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if selected {
-                    PixelGlyph(kind: .check, color: palette.green, size: 10)
-                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .background(PixelBox(corner: 2).fill(selected ? palette.accent.opacity(0.42) : palette.panelAlt))
-                .overlay(PixelBox(corner: 2).stroke(palette.border, lineWidth: 2))
-            }
-            .buttonStyle(.plain)
+            .workbenchButton(palette: palette, selected: selected, card: true)
             .disabled(state.applying)
             .help("在左侧预览这个自定义形象")
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1982,55 +2237,28 @@ struct WorkbenchView: View {
                 state.deleteCustom(preset)
             } label: {
                 PixelGlyph(kind: .close, color: palette.inkSoft, size: 8)
-                    .frame(width: 13, height: 13)
-                    .background(PixelBox(corner: 1).fill(palette.panelDeep))
-                    .contentShape(Rectangle())
+                    .frame(width: 20, height: 24)
             }
-            .buttonStyle(.plain)
+            .workbenchButton(palette: palette, card: true, quiet: true)
             .disabled(state.applying || state.loadingCustom)
-            .offset(x: 3, y: -3)
+            .accessibilityLabel("删除\(preset.name)")
             .help("删除这个自定义形象")
         }
     }
 
 
     @ViewBuilder
-    private var appearancePanel: some View {
-        if let catalog = state.catalog {
-            let frame = state.appearance["frame", default: "CAT"]
+    private func appearancePanel(card: AppearanceCardSize, coatLayersAvailable: Bool) -> some View {
+        if state.catalog != nil {
+            let isCat = state.appearance["frame", default: "CAT"] == "CAT"
             let fields = appearanceFields
-            let markings = catalog.fieldsByFrame["CAT_MARKINGS"] ?? [:]
-            let canChooseFaceBase = catalog.faceBasePalettes.contains(state.appearance["palette", default: "CC01"])
 
             VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+                if isCat && appearancePage == .face { faceNavigation }
                 Group {
-                    if frame == "CAT" {
-                        VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
-                            HStack(spacing: WorkbenchLayout.controlGap) {
-                                HStack(spacing: 6) {
-                                    PixelGlyph(kind: .workbenchCat, color: palette.accentDeep, size: 12)
-                                    Text("外观")
-                                        .font(WorkbenchTypography.sectionTitle)
-                                        .foregroundStyle(palette.ink)
-                                }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(.isHeader)
-                                .accessibilityIdentifier("workbench-appearance-heading")
-                                Spacer(minLength: 8)
-                                breedPickerButton
-                            }
-                            appearanceNavigation
-                            Divider()
-                            if appearancePage == .face { faceNavigation }
-                            appearanceContent(fields: fields, markings: markings, canChooseFaceBase: canChooseFaceBase)
-                                .disabled(state.choosingBreed)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                        }
-                        .onChange(of: state.preset) { _ in
-                            earScope = nil
-                            eyeScope = nil
-                        }
-                        .onChange(of: state.customSelected) { _ in earScope = nil }
+                    if isCat || appearancePage == .custom {
+                        appearanceContent(fields: fields, card: card, coatLayersAvailable: coatLayersAvailable)
+                            .disabled(appearancePage != .custom && state.choosingBreed)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
                             LazyVGrid(columns: fieldColumns, alignment: .leading, spacing: 8) {
@@ -2044,26 +2272,52 @@ struct WorkbenchView: View {
                         }
                     }
                 }
-                .disabled(state.editingCustom || state.loadingCustom)
-                PixelDivider(palette: palette)
-                customAppearanceSection
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .disabled(state.editingCustom || state.loadingCustom)
+            .onChange(of: state.preset) { _ in
+                markingRegion = nil
+                earScope = nil
+                eyeScope = nil
+                resetCoatDistributionControls()
+            }
+            .onChange(of: state.customSelected) { _ in
+                earScope = nil
+                resetCoatDistributionControls()
             }
         }
     }
 
-    private var appearanceNavigation: some View {
+    private func appearanceNavigation(isCat: Bool) -> some View {
         HStack(spacing: 4) {
-            ForEach(AppearancePage.allCases.filter { $0 != .photo }, id: \.self) { page in
-                sectionTab(page.rawValue, selected: appearancePage == page) {
-                    if appearancePage != page {
-                        earScope = nil
-                        eyeScope = nil
+            if isCat {
+                ForEach(AppearancePage.allCases.filter { $0 != .photo && $0 != .custom }, id: \.self) { page in
+                    sectionTab(page.rawValue, selected: appearancePage == page) {
+                        selectAppearancePage(page)
                     }
-                    appearancePage = page
+                    .accessibilityIdentifier("appearance-\(page)")
                 }
-                .accessibilityIdentifier("appearance-\(page)")
+            } else {
+                sectionTab("形象", selected: appearancePage != .custom) {
+                    selectAppearancePage(.coat)
+                }
+                .accessibilityIdentifier("appearance-legacy")
             }
             Spacer(minLength: 0)
+            sectionTab(AppearancePage.custom.rawValue, selected: appearancePage == .custom) {
+                selectAppearancePage(.custom)
+            }
+            .accessibilityIdentifier("appearance-custom")
+        }
+    }
+
+    private func selectAppearancePage(_ page: AppearancePage) {
+        guard appearancePage != page else { return }
+        afterFinishingPixelEditing {
+            earScope = nil
+            eyeScope = nil
+            customEditorStartFailed = false
+            appearancePage = page
         }
     }
 
@@ -2093,8 +2347,8 @@ struct WorkbenchView: View {
                     .foregroundStyle(palette.inkSoft)
                 if let currentBreed {
                     Text(currentBreed.name)
-                        .font(WorkbenchTypography.body(.semibold))
                 }
+                PixelGlyph(kind: .workbenchChevronDown, color: palette.inkSoft, size: 12)
             }
             .fixedSize()
         }
@@ -2105,7 +2359,7 @@ struct WorkbenchView: View {
         .accessibilityIdentifier("workbench-breed-picker")
     }
 
-    private var breedPickerSheet: some View {
+    private func breedPickerSheet(card: AppearanceCardSize) -> some View {
         let order = [
             "preset_cat_black", "preset_cat_CC09", "preset_cat_orange", "preset_cat_british_blue",
             "preset_cat_american_shorthair", "preset_cat_CC11", "preset_cat_siamese", "preset_cat_ragdoll",
@@ -2114,10 +2368,9 @@ struct WorkbenchView: View {
         let presets = visiblePresets
         let arranged = order.compactMap { id in presets.first { $0.id == id } }
         let breeds = arranged + presets.filter { !order.contains($0.id) }
-        let columns = Array(repeating: GridItem(.flexible(), spacing: WorkbenchLayout.controlGap), count: 4)
-        let thumbnailHeight: CGFloat = 76
-        let rowHeight = thumbnailHeight + 20 + WorkbenchLayout.appearanceCardSpacing
-            + 2 * WorkbenchLayout.appearanceCardPadding
+        let columns = card.columns(4)
+        let gridWidth = 4 * card.width + 3 * WorkbenchLayout.columnGap
+        let rowHeight = card.rowHeight
         let shownRows = min(3, (breeds.count + columns.count - 1) / columns.count)
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -2137,113 +2390,120 @@ struct WorkbenchView: View {
                 LazyVGrid(columns: columns, spacing: WorkbenchLayout.controlGap) {
                     ForEach(breeds, id: \.id) { breed in
                         appearanceCard(breed.name, image: state.thumbnails?.breeds[breed.id],
-                                       selected: state.preset == breed.id, imageHeight: thumbnailHeight) {
-                            if state.preset != breed.id { state.choosePreset(breed.id) }
+                                       selected: state.preset == breed.id, size: card,
+                                       raisedSelection: false) {
                             showingBreedPicker = false
+                            if state.preset != breed.id {
+                                afterFinishingPixelEditing { state.choosePreset(breed.id) }
+                            }
                         }
                         .accessibilityIdentifier("breed-\(breed.id)")
                     }
                 }
                 .padding(2)
             }
-            .frame(height: CGFloat(shownRows) * rowHeight + CGFloat(max(0, shownRows - 1)) * WorkbenchLayout.controlGap + 4)
+            .frame(width: gridWidth + 4,
+                   height: CGFloat(shownRows) * rowHeight + CGFloat(max(0, shownRows - 1)) * WorkbenchLayout.controlGap + 4)
 
-            Text("选择后在左侧预览。满意后点击「应用到桌宠」。")
+            Text("选择后在左侧预览。满意后点击「应用到桌面」。")
                 .font(WorkbenchTypography.body())
                 .foregroundStyle(palette.inkSoft)
         }
         .padding(18)
-        .frame(width: 580)
         .background(palette.panel)
     }
 
     @ViewBuilder
     private func appearanceContent(
-        fields: [String: [AppearanceOption]], markings: [String: [AppearanceOption]],
-        canChooseFaceBase: Bool
+        fields: [String: [AppearanceOption]], card: AppearanceCardSize, coatLayersAvailable: Bool
     ) -> some View {
         switch appearancePage {
         case .face:
             switch facePart {
             case .ears:
                 VStack(alignment: .leading, spacing: 11) {
+                    if let shapes = fields["ear"] { earShapeControls(shapes, colors: fields["earColor"], size: card) }
                     if state.hasPhotoResult, let catalog = state.catalog {
-                        photoEarControls(fields["ear"] ?? [], catalog: catalog)
-                    } else if let shapes = fields["ear"] {
-                        earShapeControls(shapes)
-                    }
-                    if let colors = fields["earColor"] {
-                        fieldPicker(title: "内耳色", key: "earColor", options: colors,
-                                    defaultSwatch: WBTheme.swatchColors(naturalSwatches["earColor"].map { [$0] }))
+                        photoEarMarks(catalog)
                     }
                 }
             case .eyes:
-                pupilControls(colors: fields["eyeColor"] ?? [])
+                VStack(alignment: .leading, spacing: 11) {
+                    if let shapes = fields["eye"] {
+                        let previewKey = state.appearance["palette"] == "CC01" ? "orangeEye" : nil
+                        partChoices("眼型", key: "eye", options: shapes, size: card,
+                                    previewKey: previewKey, thumbnail: .headPart)
+                    }
+                    pupilControls(colors: fields["eyeColor"] ?? [])
+                }
             case .nose:
-                partColorRow("nose", shapeTitle: "鼻形", colorTitle: "鼻色", fields: fields)
+                partColorRow("nose", shapeTitle: "鼻形", colorTitle: "鼻色", fields: fields, size: card)
             case .mouth:
-                if let options = fields["mouth"] { partChoices("嘴形", key: "mouth", options: options) }
+                if let options = fields["mouth"] { partChoices("嘴形", key: "mouth", options: options, size: card) }
             }
         case .coat:
-            VStack(alignment: .leading, spacing: 11) {
-                coatCards
-                if let options = fields["coat"] { extraCoatPicker(options: options, palettes: fields["palette"] ?? []) }
+            VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+                HStack(spacing: WorkbenchLayout.controlGap) {
+                    profileLabel("花色").accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: WorkbenchLayout.controlGap)
+                    if let options = fields["coat"] {
+                        extraCoatPicker(options: options, palettes: fields["palette"] ?? [], compact: true)
+                    }
+                }
+                .frame(minHeight: WorkbenchLayout.coatSectionHeaderHeight)
+                coatCards(size: card)
+                if coatLayersAvailable {
+                    coatDistributionControls(size: card)
+                        .padding(.top, WorkbenchLayout.tightGap)
+                }
             }
         case .markings:
-            markingsControls(fields, markings, canChooseFaceBase: canChooseFaceBase)
+            markingsControls(size: card)
         case .tail:
-            if let options = fields["tail"] { partChoices("尾形", key: "tail", options: options, imageHeight: 88) }
-        case .accessories:
-            accessoryPanel(fields)
+            if let options = fields["tail"] { partChoices("尾形", key: "tail", options: options, size: card) }
+        case .custom:
+            customAppearanceContent
         case .photo:
             photoGenerator
         }
     }
 
+    private var accessoryShopButton: some View {
+        Button {
+            showingAccessoryShop = true
+        } label: {
+            entryLabel("配饰商店", glyph: .shoppingBag, selected: true)
+        }
+        .workbenchButton(palette: palette, accented: true)
+        .help("浏览并获取配饰")
+        .accessibilityIdentifier("workbench-accessory-shop")
+    }
+
+    private var wardrobeNavigation: some View {
+        HStack(spacing: 4) {
+            ForEach(AccessoryCategory.allCases, id: \.self) { category in
+                sectionTab(category.title, selected: accessoryCategory == category) { accessoryCategory = category }
+                    .accessibilityIdentifier("workbench-accessory-category-\(category.rawValue)")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     private func accessoryPanel(_ fields: [String: [AppearanceOption]]) -> some View {
-        let headwear = fields["accessory"] ?? []
-        let hats = headwear.filter { $0.id == "A00" || $0.accessoryCategory == "hat" }
-        let hair = headwear.filter { $0.id == "A00" || $0.accessoryCategory == "hair" }
-        let eyewear = fields["eyeAccessory"] ?? []
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: WorkbenchLayout.controlGap) {
-                Text("我的配饰")
-                    .font(WorkbenchTypography.body(.semibold))
-                    .foregroundStyle(palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Button {
-                    showingAccessoryShop = true
-                } label: {
-                    Label {
-                        Text("配饰商店")
-                    } icon: {
-                        PixelGlyph(kind: .shoppingBag, color: palette.accentDeep, size: 12)
-                    }
-                    .labelStyle(.titleAndIcon)
-                    .padding(.horizontal, 3)
-                    .frame(minHeight: 20)
+        VStack(alignment: .leading, spacing: 10) {
+            let columns = accessoryCategory == .face
+                ? Array(repeating: GridItem(.flexible(), spacing: 8), count: 3) : fieldColumns
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                ForEach(accessoryCategory.slots, id: \.self) { slot in
+                    accessoryPicker(slot, category: accessoryCategory, options: slot.options(in: fields))
                 }
-                .workbenchButton(palette: palette, accented: true)
-                .help("浏览并获取配饰")
-                .accessibilityIdentifier("workbench-accessory-shop")
             }
-            LazyVGrid(columns: fieldColumns, spacing: 8) {
-                if !hats.isEmpty { accessoryPicker(.hat, key: "accessory", options: hats, controlID: "hat-accessory-picker") }
-                if !hair.isEmpty { accessoryPicker(.hair, key: "accessory", options: hair, controlID: "hair-accessory-picker") }
-                if let clothing = fields["clothing"] { accessoryPicker(.clothing, key: "clothing", options: clothing) }
-                if !eyewear.isEmpty { accessoryPicker(.eye, key: "eyeAccessory", options: eyewear) }
-            }
-            if !headwear.isEmpty {
-                Text("帽子和发饰共用一个佩戴位置，只能选一件。")
-                    .font(WorkbenchTypography.supporting())
-                    .foregroundStyle(palette.inkSoft)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
-                accessorySidePicker(key: "accessory", title: "帽子位置", part: "耳", options: hats)
-                accessorySidePicker(key: "accessory", title: "发饰位置", part: "耳", options: hair)
-                accessorySidePicker(key: "eyeAccessory", title: "眼罩位置", part: "眼", options: eyewear)
+            if accessoryCategory == .headwear {
+                accessorySidePicker(key: AccessorySlot.headwear.rawValue, title: "头饰位置", part: "耳",
+                                    options: AccessorySlot.headwear.options(in: fields))
+            } else if accessoryCategory == .face {
+                accessorySidePicker(key: AccessorySlot.eyewear.rawValue, title: "眼罩位置", part: "眼",
+                                    options: AccessorySlot.eyewear.options(in: fields))
             }
         }
         .task { await state.loadAccessoryThumbnails() }
@@ -2263,116 +2523,415 @@ struct WorkbenchView: View {
         return coat == ownPaletteCoat ? "native" : coat
     }
 
-    private var coatCards: some View {
+    private func coatThumbnailKey(excluding field: String) -> CoatThumbnailKey {
+        let scope = CoatThumbnailScope(preset: state.preset, frame: state.appearance["frame"],
+                                       palette: state.appearance["palette"])
+        return CoatThumbnailKey(field: field, scope: scope, appearance: state.appearance.filter { $0.key != field && $0.key != "name" },
+                                patches: state.furPatches, overlayRevision: state.coatOverlayRevision,
+                                retry: coatThumbnailRetries[field, default: 0])
+    }
+
+    private func coatCards(size: AppearanceCardSize) -> some View {
         // A different coat selection still uses the same set of thumbnails.
-        let key = CoatThumbnailKey(appearance: state.appearance.filter { $0.key != "coat" && $0.key != "name" },
-                                   patches: state.furPatches, overlayRevision: state.coatOverlayRevision)
-        let images = coatThumbnails?.key == key ? coatThumbnails?.images : nil
-        return VStack(alignment: .leading, spacing: 6) {
-            if let breed = nativeCatPreset { profileLabel("\(breed.name)的毛色") }
-            LazyVGrid(columns: presetColumns, spacing: 8) {
-                ForEach(currentCoatCards, id: \.id) { coat in
-                    appearanceCard(coat.name, image: images?[coat.id], selected: selectedCoat == coat.id,
-                                   imageHeight: 86) {
-                        appearanceBinding("coat").wrappedValue = coat.id
-                    }
-                    .accessibilityIdentifier("coat-\(coat.id)")
+        let field = "coat"
+        let key = coatThumbnailKey(excluding: field)
+        let result = coatThumbnails
+        let images = result?.retained(for: key)
+        return LazyVGrid(columns: size.columns(), spacing: WorkbenchLayout.controlGap) {
+            ForEach(currentCoatCards, id: \.id) { coat in
+                appearanceCard(coat.name, image: images?[coat.id], selected: selectedCoat == coat.id,
+                               size: size) {
+                    appearanceBinding(field).wrappedValue = coat.id
                 }
+                .accessibilityIdentifier("coat-\(coat.id)")
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if result?.key == key, result?.failed == true { coatThumbnailRetry(field) }
+        }
         .task(id: key) {
-            guard images == nil else { return }
+            guard result?.key != key, !Task.isCancelled, coatThumbnailKey(excluding: field) == key else { return }
             let rendered = await state.renderCoatThumbnails()
-            if !Task.isCancelled, !rendered.isEmpty { coatThumbnails = (key, rendered) }
+            guard !Task.isCancelled, coatThumbnailKey(excluding: field) == key else { return }
+            coatThumbnails = CoatThumbnailResult(key: key, value: rendered.isEmpty ? nil : rendered,
+                                                 previous: coatThumbnails)
         }
     }
 
-    private func markingsControls(
-        _ fields: [String: [AppearanceOption]], _ markings: [String: [AppearanceOption]], canChooseFaceBase: Bool
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("脸部")
-                    .font(WorkbenchTypography.body(.semibold))
-                    .foregroundStyle(palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(alignment: .top, spacing: 7) {
-                    if let options = fields["pattern"] { fieldPicker(title: "额头花纹", key: "pattern", options: options) }
-                    if canChooseFaceBase, let options = markings["faceBase"] {
-                        fieldPicker(title: "脸部底纹", key: "faceBase", options: options)
-                    } else {
-                        staticField(title: "脸部底纹", value: "均匀底色")
+    private var nativePaleInDistribution: NativePaleDistribution? {
+        state.catalog?.nativePaleInCoatDistribution?[state.appearance["palette", default: ""]]
+    }
+
+    private var offersLocalCoatDistribution: Bool { state.offersLocalCoatDistribution }
+
+    private func legacyCoatPresetName(_ id: String) -> String? {
+        if let name = state.catalog?.calicoLegacyCoverageNames?[id] { return name }
+        switch id {
+        case "small-bib": return "小白胸"
+        case "high-socks": return "宽白胸高袜"
+        case "light-points": return "浅重点"
+        case "wide-points": return "宽重点"
+        default: return nil
+        }
+    }
+
+    private func coatDistributionControls(size: AppearanceCardSize) -> some View {
+        let title = offersLocalCoatDistribution ? "底色分布" : "底色"
+        let distribution = CoatDistribution(state.appearance)
+        let savedPreset = distribution.whole.flatMap(legacyCoatPresetName)
+        let selectionSummary: String
+        if offersLocalCoatDistribution {
+            let inheritedPreset = distribution.face == nil || distribution.body == nil ? savedPreset : nil
+            selectionSummary = [inheritedPreset ?? "", distribution.localSummary]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
+        } else {
+            let key = coatThumbnailKey(excluding: CoatLayer.coverage.rawValue)
+            let selected = coatLayerThumbnails[.coverage]?.retained(for: key)?
+                .first(where: { isCoatLayerSelected(.coverage, card: $0) })
+            selectionSummary = savedPreset ?? (selected?.id == "native" ? nil : selected?.name) ?? ""
+        }
+        let collapsedSummary = showingCoatDistribution ? "" : selectionSummary
+        return VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                Button {
+                    showingCoatDistribution.toggle()
+                } label: {
+                    HStack(spacing: WorkbenchLayout.tightGap) {
+                        Image(systemName: showingCoatDistribution ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .frame(width: 9)
+                            .accessibilityHidden(true)
+                        Text(title).fixedSize()
+                        if !collapsedSummary.isEmpty {
+                            Text(collapsedSummary)
+                                .font(WorkbenchTypography.supporting())
+                                .foregroundStyle(palette.inkSoft)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    if let options = markings["cheekPattern"] { fieldPicker(title: "脸颊花纹", key: "cheekPattern", options: options) }
+                    .contentShape(Rectangle())
+                }
+                .workbenchButton(palette: palette, quiet: true)
+                .accessibilityLabel(title)
+                .accessibilityValue(showingCoatDistribution ? "已展开"
+                                    : (collapsedSummary.isEmpty ? "已折叠" : "已折叠，" + collapsedSummary))
+                .accessibilityIdentifier("coat-distribution-disclosure")
+                if showingCoatDistribution,
+                   let colors = state.catalog?.coatBaseColorsByPalette?[state.appearance["palette", default: ""]] {
+                    if offersLocalCoatDistribution {
+                        Text("浅毛颜色")
+                            .font(WorkbenchTypography.body())
+                            .foregroundStyle(palette.inkSoft)
+                            .accessibilityHidden(true)
+                    }
+                    coatBaseColorPicker(colors, paleFur: offersLocalCoatDistribution)
+                        .disabled(!distribution.hasPaleFur(native: nativePaleInDistribution))
                 }
             }
-            VStack(alignment: .leading, spacing: 7) {
-                Text("身体与尾巴")
-                    .font(WorkbenchTypography.body(.semibold))
-                    .foregroundStyle(palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(alignment: .top, spacing: 7) {
-                    if let options = markings["bodyBase"] { fieldPicker(title: "身体底色", key: "bodyBase", options: options) }
-                    if let options = fields["bodyPattern"] { fieldPicker(title: "身体花纹", key: "bodyPattern", options: options) }
-                    if let options = markings["tailPattern"] { fieldPicker(title: "尾纹", key: "tailPattern", options: options) }
+            .frame(minHeight: WorkbenchLayout.coatSectionHeaderHeight)
+            .id(DetailAnchor.coatDistribution)
+            if showingCoatDistribution {
+                if offersLocalCoatDistribution {
+                    coatRegionControls(size: size, distribution: distribution)
+                } else {
+                    coatLayerCards(.coverage, size: size)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func coatRegionControls(size: AppearanceCardSize, distribution: CoatDistribution) -> some View {
+        let bodyOnly = state.coatEditorMode == .body
+        HStack(spacing: 5) {
+            if bodyOnly {
+                profileLabel("身体").accessibilityAddTraits(.isHeader)
+            } else {
+                ForEach(CoatCoverageScope.allCases, id: \.self) { scope in
+                    sectionTab(scope.title, selected: coatCoverageScope == scope) { coatCoverageScope = scope }
+                        .accessibilityIdentifier("coat-coverage-scope-\(scope.rawValue)")
+                }
+            }
+            Spacer(minLength: 0)
+            if let whole = distribution.whole {
+                Button("移除整猫预设") {
+                    previousWholeCoverage = whole
+                    setWholeCoatCoverage(nil)
+                }
+                .workbenchButton(palette: palette, quiet: true)
+                .help("保留头部和身体已单独选择的分布")
+                .accessibilityIdentifier("coat-legacy-coverage-clear")
+            } else if let previous = previousWholeCoverage {
+                Button("撤销") {
+                    previousWholeCoverage = nil
+                    setWholeCoatCoverage(previous)
+                }
+                .workbenchButton(palette: palette, quiet: true)
+                .accessibilityLabel("恢复整猫预设")
+                .accessibilityIdentifier("coat-distribution-undo")
+            }
+        }
+        coatLayerCards(bodyOnly ? .bodyCoverage : coatCoverageScope.layer, size: size)
+    }
+
+    private func setWholeCoatCoverage(_ value: String?) {
+        state.appearance[CoatLayer.coverage.rawValue] = value
+        state.refresh()
+    }
+
+    private func resetCoatDistributionControls() {
+        showingCoatDistribution = false
+        previousWholeCoverage = nil
+        coatCoverageScope = .face
+        expandedCoatLayers.subtract([.faceCoverage, .bodyCoverage])
+    }
+
+    private func coatLayerCards(_ layer: CoatLayer, size: AppearanceCardSize) -> some View {
+        let field = layer.rawValue
+        let key = coatThumbnailKey(excluding: field)
+        let result = coatLayerThumbnails[layer]
+        let cards = result?.retained(for: key)
+        let failed = result?.key == key && result?.failed == true
+        return Group {
+            if let cards {
+                let primary = cards.filter { $0.secondary != true }
+                let secondary = cards.filter { $0.secondary == true }
+                let expanded = expandedCoatLayers.contains(layer)
+                let hiddenSelection = expanded ? nil : secondary.first { isCoatLayerSelected(layer, card: $0) }
+                VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+                    coatLayerGrid(primary, layer: layer, size: size)
+                    if !secondary.isEmpty {
+                        Button {
+                            if expanded {
+                                expandedCoatLayers.remove(layer)
+                            } else {
+                                expandedCoatLayers.insert(layer)
+                            }
+                        } label: {
+                            HStack(spacing: WorkbenchLayout.tightGap) {
+                                Text(expanded ? "收起" : "更多")
+                                if let hiddenSelection {
+                                    Text("当前：\(hiddenSelection.name)")
+                                        .foregroundStyle(palette.inkSoft)
+                                }
+                            }
+                        }
+                        .workbenchButton(palette: palette, quiet: true)
+                        .accessibilityValue(hiddenSelection.map { "当前：\($0.name)" } ?? (expanded ? "已展开" : "已折叠"))
+                        .accessibilityIdentifier("\(field)-more")
+                        if expanded {
+                            coatLayerGrid(secondary, layer: layer, size: size)
+                        }
+                    }
+                }
+            } else if failed {
+                coatThumbnailRetry(field)
+            } else {
+                ProgressView("正在加载预览…")
+                    .controlSize(.small)
+            }
+        }
+        .frame(minHeight: size.rowHeight, alignment: .topLeading)
+        .overlay(alignment: .topTrailing) {
+            if failed && cards != nil { coatThumbnailRetry(field) }
+        }
+        .task(id: key) {
+            guard result?.key != key, !Task.isCancelled, coatThumbnailKey(excluding: field) == key else { return }
+            let rendered = await state.renderCoatLayerCards(layer)
+            guard !Task.isCancelled, coatThumbnailKey(excluding: field) == key else { return }
+            coatLayerThumbnails[layer] = CoatThumbnailResult(key: key, value: rendered.isEmpty ? nil : rendered,
+                                                             previous: coatLayerThumbnails[layer])
+        }
+    }
+
+    private func isCoatLayerSelected(_ layer: CoatLayer, card: CoatLayerCard) -> Bool {
+        if layer == .coverage {
+            let distribution = CoatDistribution(state.appearance)
+            if card.id == "native", state.appearance["palette"] == "CC10" {
+                return !distribution.hasPaleFur(native: nativePaleInDistribution)
+            }
+            return distribution.matches(card)
+        }
+        let selection = state.appearance[layer.rawValue, default: "native"]
+        return selection == card.id || selection == card.selectionAlias
+    }
+
+    private func coatLayerTitle(_ layer: CoatLayer, card: CoatLayerCard) -> String {
+        guard layer == .faceCoverage || layer == .bodyCoverage,
+              card.id == "native", card.name == "沿用整猫分布" else { return card.name }
+        guard let whole = CoatDistribution(state.appearance).whole else { return "品种原分布" }
+        return legacyCoatPresetName(whole).map { "沿用" + $0 } ?? card.name
+    }
+
+    private func coatLayerGrid(_ cards: [CoatLayerCard], layer: CoatLayer, size: AppearanceCardSize) -> some View {
+        let thumbnail: AppearanceThumbnail = switch layer {
+        case .faceCoverage: .coatHead
+        case .bodyCoverage: .coatBody
+        case .coverage, .detail: .standard
+        }
+        return LazyVGrid(columns: size.columns(), spacing: WorkbenchLayout.controlGap) {
+            ForEach(cards) { card in
+                let selected = isCoatLayerSelected(layer, card: card)
+                appearanceCard(coatLayerTitle(layer, card: card), image: NSImage(data: card.png), selected: selected,
+                               size: size, thumbnail: thumbnail) {
+                    guard !selected else { return }
+                    selectCoatLayer(layer, card: card)
+                }
+                .accessibilityIdentifier("\(layer.rawValue)-\(card.id)")
+            }
+        }
+    }
+
+    private func coatThumbnailRetry(_ field: String) -> some View {
+        Button("重新加载预览") { coatThumbnailRetries[field, default: 0] += 1 }
+            .workbenchButton(palette: palette)
+            .accessibilityIdentifier("\(field)-thumbnail-retry")
+    }
+
+    private func selectCoatLayer(_ layer: CoatLayer, card: CoatLayerCard) {
+        if layer == .coverage {
+            let current = CoatDistribution(state.appearance)
+            guard !current.matches(card) else { return }
+            applyCoatDistribution(CoatDistribution(preset: card, currentFace: current.face))
+            return
+        }
+        state.appearance[layer.rawValue] = card.id == "native" ? nil : card.id
+        state.refresh()
+    }
+
+    private func applyCoatDistribution(_ distribution: CoatDistribution) {
+        var appearance = state.appearance
+        distribution.write(to: &appearance)
+        state.appearance = appearance
+        state.refresh()
+    }
+
+    private func markingsControls(size: AppearanceCardSize) -> some View {
+        let breed = state.appearance["palette", default: "CC01"]
+        let regions = state.catalog?.markingRegionsByPalette[breed] ?? MarkingRegion.allCases
+        let current = markingRegion.flatMap { regions.contains($0) ? $0 : nil } ?? regions[0]
+        let key = coatThumbnailKey(excluding: current.rawValue)
+        let result = markingThumbnails[current]
+        let deck = result?.retained(for: key)
+        let failed = result?.key == key && result?.failed == true
+        return VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+            HStack(spacing: WorkbenchLayout.tightGap) {
+                ForEach(regions, id: \.self) { region in
+                    sectionTab(region.title, selected: current == region) { markingRegion = region }
+                        .accessibilityIdentifier("marking-region-\(region.rawValue)")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("花纹部位")
+
+            VStack(alignment: .leading, spacing: WorkbenchLayout.tightGap) {
+                if let deck {
+                    let selected = state.appearance[deck.field] ?? "native"
+                    let thumbnail: AppearanceThumbnail = current == .forehead || current == .tail ? .markingDetail : .markingWide
+                    LazyVGrid(columns: size.columns(), spacing: WorkbenchLayout.controlGap) {
+                        ForEach(deck.cards) { card in
+                            appearanceCard(card.name, image: NSImage(data: card.png),
+                                           selected: card.id == selected || card.id == "current", size: size, thumbnail: thumbnail) {
+                                guard card.id != selected && card.id != "current" else { return }
+                                state.appearance[deck.field] = card.id == "native" ? nil : card.id
+                                state.refresh()
+                            }
+                            .accessibilityIdentifier("marking-\(current.rawValue)-\(card.id)")
+                            .disabled(card.id == "current" || result?.key != key || failed)
+                        }
+                    }
+                    if !deck.cards.contains(where: { $0.id == selected || $0.id == "current" }) {
+                        markingNote("当前花纹在这个搭配里不可见。")
+                    } else if let note = deck.note {
+                        markingNote(note)
+                    }
+                }
+                if failed {
+                    coatThumbnailRetry(current.rawValue)
+                } else if deck == nil {
+                    ProgressView("正在加载预览…").controlSize(.small)
+                }
+            }
+            .frame(minHeight: size.rowHeight, alignment: .topLeading)
+        }
+        .task(id: key) {
+            guard result?.key != key, !Task.isCancelled, coatThumbnailKey(excluding: current.rawValue) == key else { return }
+            let rendered = await state.renderMarkingCards(current)
+            guard !Task.isCancelled, coatThumbnailKey(excluding: current.rawValue) == key else { return }
+            markingThumbnails[current] = CoatThumbnailResult(key: key, value: rendered, previous: markingThumbnails[current])
+        }
+    }
+
+    private func markingNote(_ note: String) -> some View {
+        Text(note)
+            .font(WorkbenchTypography.supporting())
+            .foregroundStyle(palette.inkSoft)
     }
 
     private func appearanceCard(
-        _ title: String, image: NSImage?, selected: Bool, imageHeight: CGFloat, labelHeight: CGFloat = 20,
+        _ title: String, image: NSImage?, selected: Bool, size: AppearanceCardSize,
+        thumbnail: AppearanceThumbnail = .standard, raisedSelection: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let side = size.spriteSide * thumbnail.scale
+        return Button(action: action) {
             VStack(spacing: WorkbenchLayout.appearanceCardSpacing) {
                 ZStack {
                     if let image {
-                        Image(nsImage: image)
-                            .resizable()
-                            .interpolation(.none)
-                            .scaledToFit()
-                            .padding(5)
+                        previewTile(image, side: side)
+                            .offset(x: (0.5 - thumbnail.center.x) * side, y: (0.5 - thumbnail.center.y) * side)
                     }
                 }
-                .frame(height: imageHeight)
+                .frame(width: max(0, size.width - 2 * WorkbenchLayout.appearanceCardPadding), height: size.imageHeight)
                 .clipped()
                 .accessibilityHidden(true)
-                Text(title)
-                    .font(WorkbenchTypography.body(selected ? .semibold : .regular))
+                WorkbenchCardLabel(title: title)
                     .foregroundStyle(palette.ink)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .frame(height: labelHeight)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(height: size.labelHeight)
+                    .offset(y: -1)
             }
             .padding(WorkbenchLayout.appearanceCardPadding)
-            .frame(maxWidth: .infinity)
+            .frame(width: size.width, height: size.rowHeight)
             .overlay(alignment: .topTrailing) {
                 if selected {
-                    PixelGlyph(kind: .check, color: .white, size: 9)
-                        .frame(width: 17, height: 17)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(palette.accent))
-                        .padding(7)
-                        .accessibilityHidden(true)
+                    AppearanceCardCheckmark(
+                        accent: workbenchTheme == .sand ? Color(pixelHex: 0xEFB373) : palette.accent,
+                        ink: workbenchTheme == .sand ? palette.ink : .white,
+                        hidesWhenDisabled: raisedSelection
+                    )
                 }
             }
         }
-        .workbenchButton(palette: palette, selected: selected, card: true)
+        .workbenchButton(palette: palette, selected: selected, card: true, raisedSelection: raisedSelection)
+        .zIndex(raisedSelection && selected ? 1 : 0)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func previewTile(_ image: NSImage, side: CGFloat) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .interpolation(.none)
+            .scaledToFit()
+            .frame(width: side, height: side)
+    }
+
     private func partChoices(
-        _ title: String, key: String, options: [AppearanceOption], imageHeight: CGFloat = 59
+        _ title: String?, key: String, options: [AppearanceOption], size: AppearanceCardSize,
+        selection: Binding<String>? = nil, previewKey: String? = nil, thumbnail: AppearanceThumbnail = .standard
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            profileLabel(title)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: min(5, max(1, options.count))),
-                      spacing: 6) {
+        let choice = selection ?? appearanceBinding(key)
+        return VStack(alignment: .leading, spacing: 6) {
+            if let title { profileLabel(title) }
+            LazyVGrid(columns: size.columns(), spacing: WorkbenchLayout.controlGap) {
                 ForEach(options, id: \.id) { option in
-                    appearanceCard(option.name, image: state.thumbnails?.parts[key]?[option.id],
-                                   selected: state.appearance[key] == option.id, imageHeight: imageHeight) {
-                        appearanceBinding(key).wrappedValue = option.id
+                    appearanceCard(option.name, image: state.thumbnails?.parts[previewKey ?? key]?[option.id],
+                                   selected: choice.wrappedValue == option.id, size: size, thumbnail: thumbnail) {
+                        choice.wrappedValue = option.id
                     }
                     .accessibilityIdentifier("\(key)-shape-\(option.id)")
                 }
@@ -2482,38 +3041,25 @@ struct WorkbenchView: View {
 
     @ViewBuilder
     private func partColorRow(
-        _ part: String, shapeTitle: String, colorTitle: String, fields: [String: [AppearanceOption]]
+        _ part: String, shapeTitle: String, colorTitle: String, fields: [String: [AppearanceOption]], size: AppearanceCardSize
     ) -> some View {
         let colorKey = part + "Color"
         if let shapes = fields[part], let colors = fields[colorKey] {
             VStack(alignment: .leading, spacing: 11) {
-                partChoices(shapeTitle, key: part, options: shapes)
+                partChoices(shapeTitle, key: part, options: shapes, size: size)
                 fieldPicker(title: colorTitle, key: colorKey, options: colors,
                             defaultSwatch: WBTheme.swatchColors(naturalSwatches[colorKey].map { [$0] }))
             }
         }
     }
 
-    private func staticField(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(WorkbenchTypography.body())
-                .foregroundStyle(palette.inkSoft)
-            Text(value)
-                .font(WorkbenchTypography.body())
-                .foregroundStyle(palette.inkSoft)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
-                .background(PixelBox(corner: 3).fill(palette.panelAlt))
-                .overlay(PixelBox(corner: 3).stroke(palette.borderSoft, lineWidth: 1))
-        }
-        .accessibilityElement(children: .combine)
-    }
 
+    @ViewBuilder
     private func accessoryPicker(
-        _ category: AccessoryCategory, key: String, options: [AppearanceOption], controlID: String? = nil
+        _ slot: AccessorySlot, category: AccessoryCategory, options: [AppearanceOption]
     ) -> some View {
+        let key = slot.rawValue
+        let title = slot.title(in: category)
         let choices = options.filter { $0.id == "A00" || state.ownsAccessory($0.id) }
         let selection = Binding(
             get: {
@@ -2521,7 +3067,6 @@ struct WorkbenchView: View {
                 return choices.contains { $0.id == worn } ? worn : "A00"
             },
             set: { value in
-                // Clearing a hat must not take off an item worn in the hair category (or vice versa).
                 let worn = state.appearance[key, default: "A00"]
                 guard value != worn, value != "A00" || options.contains(where: { $0.id == worn }) else { return }
                 var appearance = state.appearance
@@ -2541,55 +3086,62 @@ struct WorkbenchView: View {
             }
         )
         let id = selection.wrappedValue
-        let name = id == "A00" ? "未佩戴" : choices.first { $0.id == id }?.name ?? "未佩戴"
-        let thumbnail = state.accessoryThumbnails[AccessoryShopItem.ownershipID(id)]
-        return Menu {
-            Picker(category.title, selection: selection) {
-                ForEach(choices, id: \.id) { choice in
-                    Text(choice.id == "A00" ? "不佩戴" : choice.name).tag(choice.id)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8).fill(category.sampleBackground)
-                    if let thumbnail {
-                        Image(nsImage: thumbnail)
-                            .resizable()
-                            .interpolation(.none)
-                            .scaledToFit()
-                    } else {
-                        Image(systemName: category.placeholderSymbol)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(palette.inkSoft)
+        if options.contains(where: { $0.id != "A00" }) {
+            let name = choices.first { $0.id == id && id != "A00" }?.name ?? "未佩戴"
+            Menu {
+                Picker(title, selection: selection) {
+                    ForEach(choices, id: \.id) { choice in
+                        Text(choice.id == "A00" ? "不佩戴" : choice.name).tag(choice.id)
                     }
                 }
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(category.title)
-                        .font(WorkbenchTypography.body(.semibold))
-                        .foregroundStyle(palette.ink)
-                    Text(name)
-                        .font(WorkbenchTypography.body())
-                        .foregroundStyle(id == "A00" ? palette.inkSoft : palette.accentDeep)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(palette.inkSoft)
+                .pickerStyle(.inline)
+            } label: {
+                accessoryPickerLabel(slot, category: category, title: title, detail: name, id: id, hasMenu: true)
             }
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity, minHeight: 54)
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .workbenchButton(palette: palette, selected: id != "A00", card: true)
+            .accessibilityLabel(title)
+            .accessibilityValue(name)
+            .accessibilityIdentifier("\(key)-picker")
+        } else {
+            accessoryPickerLabel(slot, category: category, title: title, detail: "暂无素材", id: "A00", hasMenu: false)
+                .background(RoundedRectangle(cornerRadius: 9).fill(palette.panelAlt))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("\(key)-empty")
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .workbenchButton(palette: palette, card: true)
-        .accessibilityLabel(category.title)
-        .accessibilityValue(name)
-        .accessibilityIdentifier(controlID ?? "\(key)-picker")
+    }
+
+    private func accessoryPickerLabel(_ slot: AccessorySlot, category: AccessoryCategory, title: String,
+                                      detail: String, id: String, hasMenu: Bool) -> some View {
+        let thumbnail = state.accessoryThumbnails[AccessoryShopItem.ownershipID(id)]
+        let iconSize: CGFloat = category == .face ? 26 : 32
+        return HStack(spacing: 7) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).fill(category.sampleBackground)
+                if let thumbnail {
+                    previewTile(thumbnail, side: iconSize)
+                } else {
+                    PixelGlyph(kind: slot.placeholderGlyph, color: palette.inkSoft, size: 16)
+                }
+            }
+            .frame(width: iconSize, height: iconSize)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                WorkbenchCardLabel(title: title)
+                    .foregroundStyle(palette.ink)
+                Text(detail)
+                    .font(WorkbenchTypography.body())
+                    .foregroundStyle(id == "A00" ? palette.inkSoft : palette.accentDeep)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if hasMenu {
+                PixelGlyph(kind: .workbenchChevronDown, color: palette.inkSoft, size: 12)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity, minHeight: 54)
     }
 
     @ViewBuilder
@@ -2648,22 +3200,35 @@ struct WorkbenchView: View {
         }
     }
 
-    private var hasDifferentEyes: Bool {
-        func differs(_ suffix: String, inherited: String, defaultValue: String) -> Bool {
-            pupilValue(.left, suffix, inherited: inherited, defaultValue: defaultValue)
-                != pupilValue(.right, suffix, inherited: inherited, defaultValue: defaultValue)
-        }
-        let leftIsDouble = pupilValue(.left, "InnerPupil", inherited: "innerPupil", defaultValue: "round") == "round"
-        return differs("InnerPupil", inherited: "innerPupil", defaultValue: "round")
-            || differs("EyeColor", inherited: "eyeColor", defaultValue: "natural")
-            || (leftIsDouble && differs("InnerEyeColor", inherited: "innerEyeColor", defaultValue: "natural"))
+    private func pupilColor(_ side: EyeEditScope) -> String {
+        state.appearance[side.rawValue + "EyeColor"] ?? state.appearance["eyeColor"] ?? "natural"
     }
 
     private func pupilControls(colors: [AppearanceOption]) -> some View {
-        let scope = eyeScope ?? (hasDifferentEyes ? .left : .both)
+        let hasDifferentColors = pupilColor(.left) != pupilColor(.right)
+        let scope = eyeScope ?? (hasDifferentColors ? .left : .both)
+        let sides: [EyeEditScope] = scope == .both ? [.left, .right] : [scope]
+        // Use the color swatch for the saved pupil even when it uses a retired style.
+        let hasInnerPupil = sides.allSatisfy {
+            (state.appearance[$0.rawValue + "InnerPupil"] ?? state.appearance["innerPupil"] ?? "round") == "round"
+        }
+        let naturalKey = hasInnerPupil ? "eyeColor" : "singleEyeColor"
+        let swatch = WBTheme.swatchColors(naturalSwatches[naturalKey].map { [$0] })
+        let selection = Binding(
+            get: {
+                let color = pupilColor(sides[0])
+                return sides.allSatisfy { pupilColor($0) == color } ? color : ""
+            },
+            set: { color in
+                var appearance = state.appearance
+                for side in sides { appearance[side.rawValue + "EyeColor"] = color }
+                state.appearance = appearance
+                state.refresh()
+            }
+        )
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 5) {
-                if scope != .both || hasDifferentEyes {
+                if scope != .both || hasDifferentColors {
                     ForEach(EyeEditScope.allCases, id: \.self) { option in
                         sectionTab(option.title, selected: scope == option) { eyeScope = option }
                             .accessibilityIdentifier("\(option.rawValue)-eye-pupil-picker")
@@ -2675,35 +3240,17 @@ struct WorkbenchView: View {
                 }
                 Spacer(minLength: 0)
             }
-            PupilColorEditor(
-                side: scope.rawValue, colors: colors, naturalSwatches: naturalSwatches, palette: palette,
-                layers: pupilBinding(scope, "InnerPupil", inherited: "innerPupil", defaultValue: "round"),
-                outer: pupilBinding(scope, "EyeColor", inherited: "eyeColor", defaultValue: "natural"),
-                inner: pupilBinding(scope, "InnerEyeColor", inherited: "innerEyeColor", defaultValue: "natural")
-            )
+            HStack(spacing: 10) {
+                Text("瞳色")
+                    .font(WorkbenchTypography.body())
+                    .foregroundStyle(palette.inkSoft)
+                PixelColorSelect(title: "瞳色", options: colors, defaultSwatch: swatch, palette: palette,
+                                 selection: selection, mixedName: "左右不同")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("\(scope.rawValue)-eye-color-outer")
+            }
             .id(scope)
         }
-    }
-
-    private func pupilValue(_ side: EyeEditScope, _ suffix: String, inherited: String, defaultValue: String) -> String {
-        state.appearance[side.rawValue + suffix] ?? state.appearance[inherited] ?? defaultValue
-    }
-
-    private func pupilBinding(_ scope: EyeEditScope, _ suffix: String, inherited: String, defaultValue: String) -> Binding<String> {
-        let sides = scope == .both ? [EyeEditScope.left, .right] : [scope]
-        return Binding(
-            get: {
-                let values = sides.map { pupilValue($0, suffix, inherited: inherited, defaultValue: defaultValue) }
-                guard let first = values.first, values.allSatisfy({ $0 == first }) else { return "" }
-                return first
-            },
-            set: { value in
-                var appearance = state.appearance
-                for side in sides { appearance[side.rawValue + suffix] = value }
-                state.appearance = appearance
-                state.refresh()
-            }
-        )
     }
 
     private var nativeCatPreset: AppearancePreset? {
@@ -2713,7 +3260,25 @@ struct WorkbenchView: View {
 
     private var naturalSwatches: [String: String] { nativeCatPreset?.naturalSwatches ?? [:] }
 
-    private func extraCoatPicker(options: [AppearanceOption], palettes: [AppearanceOption]) -> some View {
+    private func coatBaseColorPicker(_ options: [AppearanceOption], paleFur: Bool) -> some View {
+        let field = CoatLayer.baseColorField
+        let colors = paleFur ? options.map { option in
+            option.id == "native" ? AppearanceOption(id: option.id, name: "原浅毛色", colors: option.colors) : option
+        } : options
+        return PixelColorSelect(
+            title: paleFur ? "浅毛颜色" : "底色颜色", options: colors, defaultSwatch: [], palette: palette,
+            selection: Binding(get: { state.appearance[field, default: "native"] }, set: { color in
+                state.appearance[field] = color == "native" ? nil : color
+                state.refresh()
+            }),
+            compact: true
+        )
+        .accessibilityIdentifier("coat-base-color-picker")
+    }
+
+    private func extraCoatPicker(
+        options: [AppearanceOption], palettes: [AppearanceOption], compact: Bool = false
+    ) -> some View {
         let curatedIDs = Set(state.catalog?.coatCards.values.flatMap { $0.dropFirst().map(\.id) } ?? [])
         let displayedIDs = Set(currentCoatCards.map(\.id))
         let nativeColors = palettes.first { $0.id == state.appearance["palette"] }?.colors
@@ -2721,13 +3286,14 @@ struct WorkbenchView: View {
             option.id == "native" ? AppearanceOption(id: option.id, name: "底稿色", colors: nativeColors) : option
         }
         let ordered = extras.filter { !$0.id.hasPrefix("breed:") } + extras.filter { $0.id.hasPrefix("breed:") }
-        return VStack(alignment: .leading, spacing: 3) {
-            profileLabel("特别毛色")
-            PixelColorSelect(title: "特别毛色", options: ordered, defaultSwatch: [], palette: palette,
+        let title = compact ? "其他花色" : "其他毛色"
+        return HStack(spacing: WorkbenchLayout.controlGap) {
+            if !compact { profileLabel(title) }
+            PixelColorSelect(title: title, options: ordered, defaultSwatch: [], palette: palette,
                              selection: Binding(get: { selectedCoat }, set: { appearanceBinding("coat").wrappedValue = $0 }),
-                             mixedName: "选择特别毛色")
+                             mixedName: compact ? title : "选择" + title, compact: compact)
                 .accessibilityIdentifier("coat-picker")
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
         }
     }
 
@@ -2750,20 +3316,15 @@ struct WorkbenchView: View {
                         state.appearance["palette"] = option.id
                         state.refresh()
                     } label: {
-                        ZStack {
+                        WorkbenchColorChip(palette: palette, side: 22, selected: selected) {
                             PixelSwatch(colors: WBTheme.paletteColors(option.id, catalogColors: option.colors),
-                                        palette: palette, size: 22)
-                            if selected {
-                                PixelBox(corner: 1)
-                                    .stroke(palette.accent, lineWidth: 2)
-                                    .frame(width: 27, height: 27)
-                            }
+                                        size: 22)
                         }
                         .frame(width: 27, height: 27)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .workbenchButton(palette: palette, selected: selected, card: true, quiet: true)
                     .accessibilityLabel(option.name)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("palette-\(option.id)")
                     .help(option.name)
                 }
@@ -2775,35 +3336,16 @@ struct WorkbenchView: View {
 
     private var footer: some View {
         VStack(spacing: 6) {
-            PixelDivider(palette: palette)
             HStack(spacing: WorkbenchLayout.controlGap) {
                 Button {
-                    showingDesktopSettings.toggle()
+                    showingDesktopSettings = true
                 } label: {
-                    entryLabel("桌面设置", glyph: .workbenchSettings)
+                    entryLabel("设置", glyph: .workbenchSettings, iconSize: 16)
+                        .frame(minHeight: 22)
                 }
-                    .workbenchButton(palette: palette, quiet: true)
-                    .accessibilityIdentifier("workbench-desktop-settings")
-                    .popover(isPresented: $showingDesktopSettings, arrowEdge: .top) {
-                        desktopSettings.padding(WorkbenchLayout.panelGap).frame(width: 290)
-                            .background(WorkbenchPixelSurface(palette: palette, fill: palette.panel, framed: true))
-                    }
-                    .onChange(of: showingDesktopSettings) { open in
-                        if !open {
-                            showingTypingSummary = false
-                            discardUserAddressEdit()
-                        }
-                    }
-                Text("桌宠大小").font(WorkbenchTypography.body()).foregroundStyle(palette.inkSoft)
-                Slider(value: $state.petSize, in: DesktopPetSize.range)
-                    .frame(width: 115)
-                    .tint(palette.accentDeep)
-                    .accessibilityLabel("桌宠大小")
-                    .onChange(of: state.petSize) { state.setSize($0) }
-                Text("\(Int(state.petSize)) px")
-                    .font(WorkbenchTypography.body()).monospacedDigit()
-                    .foregroundStyle(palette.inkSoft)
-                    .fixedSize()
+                .workbenchButton(palette: palette)
+                .accessibilityIdentifier("workbench-desktop-settings")
+                headerActions.fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 8)
                 if let editor = state.pixelEditor {
                     WorkbenchBrushStatus(editor: editor) { applyStatus(brushChanged: $0) }
@@ -2813,20 +3355,111 @@ struct WorkbenchView: View {
                 applyButton
             }
         }
+        .padding(.vertical, 6)
+        .background {
+            palette.backgroundAlt.padding(.horizontal, -WorkbenchLayout.outerInset)
+                .padding(.bottom, -WorkbenchLayout.panelGap)
+        }
     }
 
-    private var desktopSettings: some View {
+    private var desktopSettingsPage: some View {
+        VStack(alignment: .leading, spacing: WorkbenchLayout.panelGap) {
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                Button {
+                    showingTypingSummary = false
+                    state.showsMeetingRecordings = false
+                    showingDesktopSettings = false
+                } label: {
+                    PixelGlyph(kind: .arrowLeft, color: palette.inkSoft, size: 14)
+                        .frame(height: 20)
+                }
+                .workbenchButton(palette: palette)
+                .help("返回")
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("workbench-return-appearance")
+                Text("设置").font(PixelFont.font(16)).accessibilityAddTraits(.isHeader)
+                headerDragArea()
+            }
+
+            ScrollView {
+                VStack(spacing: WorkbenchLayout.panelGap) {
+                    settingsGroup("工作台与预览") {
+                        workbenchThemeSetting
+                        previewActionSettings
+                    }
+                    settingsGroup("形象") {
+                        desktopPetSettings
+                    }
+                    settingsGroup("打字") {
+                        typingSettings
+                    }
+                    settingsGroup("翻译") {
+                        translationSettings
+                    }
+                    settingsGroup("帮助与版本") {
+                        HStack {
+                            helpMenu
+                            Spacer()
+                            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                                Text("陪你喵  v\(version)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(palette.inkSoft)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, WorkbenchLayout.tightGap)
+            }
+            .accessibilityIdentifier("workbench-settings-scroll")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(palette.ink)
+        .toggleStyle(.checkbox)
+        .tint(palette.accent)
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        PixelPanel(palette: palette, padding: 12) {
+            VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
+                Text(title)
+                    .font(WorkbenchTypography.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var desktopPetSettings: some View {
         VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
-            WorkbenchCardHeading(title: "桌面设置", glyph: .workbenchSettings, palette: palette) {}
-            userAddressField
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 8).fill(palette.panelAlt))
-            PixelDivider(palette: palette)
-            Toggle("显示桌宠", isOn: Binding(get: { state.petIsVisible }, set: state.setVisibility))
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                Toggle("显示桌宠", isOn: Binding(get: { state.petIsVisible }, set: state.setVisibility))
+                Spacer()
+                Button("归位", action: state.reset)
+                    .workbenchButton(palette: palette)
+                    .help("将桌宠移回屏幕")
+            }
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                Text("桌宠大小")
+                Spacer(minLength: 8)
+                Slider(value: $state.petSize, in: DesktopPetSize.range)
+                    .tint(palette.accentDeep)
+                    .frame(maxWidth: 260)
+                    .accessibilityLabel("桌宠大小")
+                Text("\(Int(state.petSize)) px")
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSoft)
+                    .frame(minWidth: 48, alignment: .trailing)
+            }
             Toggle("眼神跟随", isOn: $state.eyeFollow)
                 .accessibilityIdentifier("eye-follow-toggle")
                 .help("让猫咪眼睛的小高光跟随鼠标方向")
                 .onChange(of: state.eyeFollow) { state.setEyeFollow($0) }
+        }
+    }
+
+    private var typingSettings: some View {
+        VStack(alignment: .leading, spacing: WorkbenchLayout.controlGap) {
             Toggle("打字动画", isOn: Binding(get: { state.typingAnimationEnabled }, set: state.setTypingAnimation))
                 .help("按键时让桌面上的小猫打字，需要输入监控")
                 .accessibilityIdentifier("typing-animation-toggle")
@@ -2843,29 +3476,70 @@ struct WorkbenchView: View {
             .onChange(of: showingTypingSummary) { expanded in
                 if expanded { typingActivity.refreshToday() }
             }
-            Text(state.typingStatus.text)
-                .font(WorkbenchTypography.supporting())
-                .foregroundStyle(palette.inkSoft)
+            HStack(spacing: WorkbenchLayout.controlGap) {
+                Text(state.typingStatus.text)
+                    .font(WorkbenchTypography.supporting())
+                    .foregroundStyle(palette.inkSoft)
+                Spacer(minLength: 8)
+                if state.typingStatus == .needsPermission {
+                    Button("输入监控设置", action: state.openInputSettings)
+                        .workbenchButton(palette: palette)
+                }
+            }
+        }
+    }
+
+    private var translationSettings: some View {
+        HStack(spacing: WorkbenchLayout.controlGap) {
             Toggle("划词翻译", isOn: Binding(get: { state.selectionTranslationEnabled }, set: state.setSelectionTranslation))
                 .disabled(!TranslationEngine.isAvailable)
                 .help(TranslationEngine.isAvailable ? "选中英文后显示翻译按钮，需要辅助功能权限" : "需要 macOS 15 或更新版本")
                 .accessibilityIdentifier("selection-translation-toggle")
-            Divider()
-            if state.typingStatus == .needsPermission {
-                Button("输入监控设置", action: state.openInputSettings)
-                    .workbenchButton(palette: palette)
-            }
+            Spacer(minLength: 8)
             if state.translationNeedsPermission {
                 Button("辅助功能设置", action: state.openAccessibilitySettings)
                     .workbenchButton(palette: palette)
             }
-            Button("归位", action: state.reset)
-                .workbenchButton(palette: palette)
-                .help("将桌宠移回屏幕")
         }
-        .toggleStyle(.checkbox)
-        .tint(palette.accent)
-        .font(WorkbenchTypography.body())
+    }
+
+    private var workbenchThemeSetting: some View {
+        HStack(spacing: WorkbenchLayout.controlGap) {
+            Text("工作台配色")
+                .accessibilityHidden(true)
+            Spacer(minLength: 6)
+            Menu {
+                Picker("工作台配色", selection: $workbenchTheme) {
+                    ForEach(WorkbenchTheme.allCases) { theme in
+                        Text(theme.title)
+                            .tag(theme)
+                            .accessibilityIdentifier("workbench-theme-\(theme.rawValue)")
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 6) {
+                    themeSwatch(workbenchTheme)
+                    Text(workbenchTheme.title)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                }
+                .fixedSize()
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .workbenchButton(palette: palette)
+            .accessibilityLabel("工作台配色")
+            .accessibilityValue(workbenchTheme.title)
+            .accessibilityIdentifier("workbench-theme")
+        }
+    }
+
+    private func themeSwatch(_ theme: WorkbenchTheme) -> some View {
+        let colors = theme.appearancePalette
+        let shape = RoundedRectangle(cornerRadius: 2)
+        return shape.fill(colors.accent.opacity(0.65))
+            .frame(width: 11, height: 11)
+            .accessibilityHidden(true)
     }
 
     private var userAddressField: some View {
@@ -2906,8 +3580,7 @@ struct WorkbenchView: View {
         @FocusState private var focused: Bool
 
         var body: some View {
-            PixelTextField(text: $text, placeholder: "例如：阿澄", palette: palette)
-                .focused($focused)
+            PixelTextField(text: $text, placeholder: "例如：阿澄", palette: palette, focus: $focused)
                 .accessibilityLabel("小猫怎么称呼你")
                 .accessibilityIdentifier("pet-user-address")
                 .onSubmit(onSubmit)
@@ -2946,12 +3619,10 @@ struct WorkbenchView: View {
             "正在载入自定义形象…"
         } else if let error {
             error
-        } else if pending {
-            "有改动待应用"
         } else if applied {
             "已应用"
         } else {
-            state.message
+            pending ? "" : state.message
         }
 
         if !message.isEmpty {
@@ -2973,7 +3644,8 @@ struct WorkbenchView: View {
     }
 
     private var applyButton: some View {
-        let disabled = state.catalog == nil || state.applying || state.loadingCustom || state.editingCustom || state.choosingBreed
+        let disabled = state.catalog == nil || state.applying || state.loadingCustom ||
+            state.editingCustom || state.choosingBreed || state.exportingAppearance
         return Button {
             state.apply()
         } label: {
@@ -2981,10 +3653,11 @@ struct WorkbenchView: View {
                 if state.applying {
                     ProgressView().controlSize(.mini).frame(width: 12, height: 12).accessibilityHidden(true)
                 } else {
-                    PixelGlyph(kind: .workbenchApply, color: disabled ? palette.inkSoft : Color(pixelHex: 0xFFF9EC), size: 12)
+                    PixelGlyph(kind: .workbenchApply, color: disabled ? palette.inkSoft : workbenchTheme == .sand ? palette.ink : Color(pixelHex: 0xFFF9EC), size: 16)
                 }
-                Text("应用到桌宠")
+                Text("应用到桌面")
             }
+            .frame(minHeight: 22)
             .fixedSize()
         }
         .workbenchButton(palette: palette, prominent: true)
@@ -2996,20 +3669,12 @@ struct WorkbenchView: View {
     private func appearanceBinding(_ key: String) -> Binding<String> {
         Binding(get: { state.appearance[key, default: key == "headphoneColor" ? "natural" : ""] }, set: { value in
             state.appearance[key] = value
-            if key == "headphoneColor" { state.action = "listening" }
-            state.refresh()
+            if key == "headphoneColor" {
+                selectPreviewAction("listening")
+            } else {
+                state.refresh()
+            }
         })
-    }
-}
-
-private extension AccessoryCategory {
-    var placeholderSymbol: String {
-        switch self {
-        case .hat: "hat.widebrim"
-        case .hair: "sparkle"
-        case .clothing: "tshirt"
-        case .eye: "eyeglasses"
-        }
     }
 }
 
@@ -3035,8 +3700,7 @@ private struct TypingActivitySummary: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(PixelBox(corner: 2).fill(palette.panelAlt))
-        .overlay(PixelBox(corner: 2).stroke(palette.borderSoft, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8).fill(palette.panelAlt))
     }
 
     private func metric(_ label: String, value: String) -> some View {

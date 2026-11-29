@@ -22,6 +22,7 @@ export class Motion {
   private typingFrameTick = 0;
   private typingPhase = 0;
   private recentKeys: number[] = [];
+  private focusTypingSince?: number;
   private stretch = 0;
   private stretchTarget = 0;
   private releaseStretch = 0;
@@ -53,6 +54,10 @@ export class Motion {
     this.lastKey = -Infinity;
     this.recentKeys = [];
     this.typingMode = 'gentle';
+  }
+
+  setFocusTyping(active: boolean, now = performance.now()) {
+    this.focusTypingSince = active ? (this.focusTypingSince ?? now) : undefined;
   }
 
   setCustom(custom: CatCustomization | undefined) {
@@ -211,7 +216,8 @@ export class Motion {
     const cat = config.frame === 'CAT';
     const edge = cat ? this.edge ?? undefined : undefined;
     const jellyCat = usesOrangeCatArt(config);
-    const typing = now - this.lastKey < (cat ? catTypingTimeout : 521);
+    const focusTypingSince = cat ? this.focusTypingSince : undefined;
+    const typing = focusTypingSince !== undefined || now - this.lastKey < (cat ? catTypingTimeout : 521);
     // Moving the window keeps the listening pose and its clock. Keyboard
     // activity still takes priority outside a mouse drag.
     const listening = cat && this.listening && (this.pressing || !typing);
@@ -247,7 +253,9 @@ export class Motion {
       frame = this.dragAction ? Math.floor(this.dragDistance / 10) % frameCount(config, action) : 0;
     } else if (typing) {
       action = 'typing';
-      if (cat) {
+      if (focusTypingSince !== undefined) {
+        frame = Math.floor(Math.max(0, now - focusTypingSince) / catTypingFrameDuration('gentle')) % catTypingFrameCount;
+      } else if (cat) {
         frame = this.advanceCatTyping(now);
       } else {
         frame = this.typingFrame;
@@ -264,12 +272,13 @@ export class Motion {
     }
     if (listeningFrame === undefined) this.listeningSince = undefined;
     const stretch = cat && !jellyCat && action === 'sit' && listeningFrame === undefined ? Math.round(this.stretch * 32) / 32 : 0;
-    const frenzyHeatFrame = cat && action === 'typing' && this.typingMode === 'frenzy'
+    const typingMode = focusTypingSince === undefined ? this.typingMode : 'gentle';
+    const frenzyHeatFrame = cat && action === 'typing' && typingMode === 'frenzy'
       ? frenzyHeatFrameAt(now - this.frenzyStarted) : undefined;
-    const pose = `${action}/${frame}/${this.typingMode}/${stretch}/${frenzyHeatFrame}/${edge}/${jelly?.head}/${jelly?.body}/${jelly?.tail}/${listeningFrame}/${fileAction?.kind}/${fileAction?.frame}/${petLoveFrame}`;
+    const pose = `${action}/${frame}/${typingMode}/${stretch}/${frenzyHeatFrame}/${edge}/${jelly?.head}/${jelly?.body}/${jelly?.tail}/${listeningFrame}/${fileAction?.kind}/${fileAction?.frame}/${petLoveFrame}`;
     if (pose !== this.rendered) {
       render(this.canvas, config, action, frame, this.petLoveGaze ?? this.gaze, {
-        approvedStockIdle: this.approvedStockIdle, typingMode: this.typingMode, typingAnimation: currentTypingAnimation, frenzyHeatFrame, stretch, edge, jelly,
+        approvedStockIdle: this.approvedStockIdle, typingMode, typingAnimation: currentTypingAnimation, frenzyHeatFrame, stretch, edge, jelly,
         listeningFrame, fileAction, petLoveFrame, custom: this.custom,
       });
       this.rendered = pose;

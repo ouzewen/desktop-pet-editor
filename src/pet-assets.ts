@@ -599,7 +599,7 @@ export const goldenChinTone = 'cat/golden-chin-v38/chin';
 export const assetGroups: readonly AssetGroup[] = [
   group('cat.component-recipes', 'current', [
     ...pngs(withPrefix(catComponentRecipePath, approvedRestingCatIds.flatMap(id => [id + '-stock', id + '-native-edit-mask', id + '-coat-roles', id + '-mouth-backing', id + '-eyes-backing'])), 80),
-    ...pngs(withPrefix(catComponentRecipePath, ['CE01-left-mask', 'CE01-right-mask']), 80),
+    ...pngs(withPrefix(catComponentRecipePath, ['CE01-left-mask', 'CE01-right-mask', 'B3-whiskers']), 80),
     ...approvedRestingCatIds.map(id => ({ key: catComponentRecipePath + id + '-ear-swatches', width: 4, height: 1 })),
   ], [{
     source: 'art/cat-pixel80/component-recipes84/shared.aseprite',

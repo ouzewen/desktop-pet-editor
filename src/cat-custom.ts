@@ -7,6 +7,8 @@ import { captureCatInk, capturePhotoFurInk, readCatInk, type CatInkChange, type 
 import { atlasNoseTips, CAT_SIZE, faceTiles, frontTypingEffects, legacyMouthIds, retiredTailStyles, sharedMouthStyles, sharedTailStyles } from './pet-assets';
 import { alignTypingLayer, catGlintAperture, catHeadPlacement, catInkGeometry, catMarkingLayout, catOpenEyeCoverage, catTypingLaptop, catArtVersions, currentTypingInkVersion, hasB3FaceEdges, drawCatHead, frameCount, hasLegacyNoseOutline, horizontalGazeRange, makeLayer, pointerGazeLimit, render, tailArtPaths, visiblePhotoFur, type CatArtVersion, type Gaze, type LaptopVersion, type MarkingLayout, type OutlineVersion, type TailArtVersion, type TypingInkVersion, type TypingLayout, type TypingMode, type TypingMouthVersion } from './render';
 
+import { markingFields, type MarkingField } from './coat-layers/markings';
+
 const size = CAT_SIZE;
 const coarseSide = 80;
 const straight: Gaze = { x: 0, y: 0 };
@@ -14,6 +16,7 @@ const straight: Gaze = { x: 0, y: 0 };
 export type CatEditSource = {
   config: CatConfig;
   artVersion?: CatArtVersion;
+  replacementMarkings?: readonly MarkingField[];
   action: 'sit' | 'typing';
   frame: number;
   typingMode: TypingMode;
@@ -46,7 +49,28 @@ export type CatCustomization = {
   fixedGlints: readonly [boolean, boolean];
   paint: CatHeadEdits;
   following?: CatHeadEdits;
+  bareLegacy?: CatCustomization;
 };
+
+function catBodyConfig(config: CatConfig): CatConfig {
+  if (config.accessory === 'A00' && config.eyeAccessory === 'A00' && !config.clothing
+    && !config.accessorySide && !config.eyeAccessorySide && config.headphoneColor === 'natural') return config;
+  const body: CatConfig = { ...config, accessory: 'A00', eyeAccessory: 'A00', headphoneColor: 'natural' };
+  delete body.accessorySide;
+  delete body.eyeAccessorySide;
+  delete body.clothing;
+  return body;
+}
+
+export function catBodyEditFrame(source: CatEditSource, custom?: CatCustomization) {
+  const body: CatEditSource = {
+    ...source, config: catBodyConfig(source.config), action: 'sit', frame: 0, gaze: straight, frenzyHeatFrame: undefined,
+  };
+  const overlay = custom?.bareLegacy ?? custom;
+  const canvas = document.createElement('canvas');
+  render(canvas, body.config, body.action, body.frame, body.gaze, { ...body, custom: overlay });
+  return { canvas, source: body, custom: overlay };
+}
 
 export function readCatEditSource(value: unknown): CatEditSource | undefined {
   if (!value || typeof value !== 'object') return;
@@ -100,8 +124,11 @@ export function readCatEditSource(value: unknown): CatEditSource | undefined {
     // Saves from before the nose cleanup have no flag and used the outlined art.
     const legacyNoseOutline = hasLegacyNoseOutline(config) && record.legacyNoseOutline !== false;
     const artVersion = catArtVersions.find(version => version === record.artVersion);
+    const replacementMarkings = Array.isArray(record.replacementMarkings)
+      ? markingFields.filter(field => record.replacementMarkings?.includes(field) && config[field]) : [];
     return { config, artVersion, action, frame, typingMode, typingAnimation, frenzyHeatFrame, typingInkVersion, typingMouthVersion, tailArtVersion, laptopVersion, outlineVersion, typingLayout,
-      earLayout, markingLayout, furPatternColors, legacyNoseOutline, gaze };
+      earLayout, markingLayout, furPatternColors, legacyNoseOutline, gaze,
+      ...(replacementMarkings.length ? { replacementMarkings } : {}) };
   } catch {
     return;
   }
@@ -246,7 +273,7 @@ function drawSource(layer: ReturnType<typeof makeLayer>, source: CatEditSource, 
     typingInkVersion: source.typingInkVersion, typingMouthVersion: source.typingMouthVersion, tailArtVersion: source.tailArtVersion,
     laptopVersion: source.laptopVersion, outlineVersion: source.outlineVersion,
     earLayout: source.earLayout, markingLayout: source.markingLayout, furPatternColors: source.furPatternColors,
-    legacyNoseOutline: source.legacyNoseOutline, artVersion: source.artVersion, custom,
+    legacyNoseOutline: source.legacyNoseOutline, artVersion: source.artVersion, replacementMarkings: source.replacementMarkings, custom,
   });
   return pixels(layer.ctx);
 }
@@ -626,7 +653,7 @@ export function prepareCatCustomization(image: CanvasImageSource, reference: unk
     };
   }
   const keepWhenFollowing = (index: number) => !reflections.hide.has(index);
-  return {
+  const custom: CatCustomization = {
     source,
     scratch: layer,
     laptop: alignLegacyPaint(laptop),
@@ -636,4 +663,27 @@ export function prepareCatCustomization(image: CanvasImageSource, reference: unk
     paint: headEdits(full, head),
     following: reflections.hide.size ? headEdits(full.filter(keepWhenFollowing), head.filter(keepWhenFollowing)) : undefined,
   };
+  const bodyConfig = catBodyConfig(source.config);
+  if (bodyConfig !== source.config) {
+    // Compare the PNG to its historical worn base before mapping the real
+    // strokes onto the bare parts. Re-rendering a legacy flattened overlay
+    // directly would fall back to different stock layers and capture them as ink.
+    const bodySource = { ...source, config: bodyConfig };
+    const bare = drawSource(makeLayer(size), bodySource);
+    const coarse = image instanceof HTMLImageElement && image.naturalWidth === coarseSide && image.naturalHeight === coarseSide;
+    const scale = size / coarseSide;
+    const changes: CatInkChange[] = [];
+    for (const index of full) {
+      // Old 80×80 PNGs store one sample per block, even if the historical
+      // renderer had fine edge detail elsewhere in that block.
+      const sample = coarse
+        ? editorSampleIndex(Math.floor(index / size / scale) * coarseSide + Math.floor(index % size / scale))
+        : index;
+      if (original[sample] === bare[sample] && edited[sample] !== original[sample]) {
+        changes.push([index, argb(edited[sample]!)]);
+      }
+    }
+    custom.bareLegacy = prepareStructuredCatCustomization(saveCatInk(bodySource, changes));
+  }
+  return custom;
 }

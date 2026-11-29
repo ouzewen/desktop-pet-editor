@@ -203,7 +203,7 @@ struct DropActionBar: View {
 
     @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -249,7 +249,7 @@ struct DropFormatBar: View {
 
     @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {

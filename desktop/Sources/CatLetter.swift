@@ -151,6 +151,7 @@ struct CatLetterEnvelope: View {
     static let size = NSSize(width: imageSize.width + 2 * padding.width, height: imageSize.height + 2 * padding.height)
     let sender: CatLetterSender
     let open: () -> Void
+    @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
 
     var body: some View {
         Button(action: open) {
@@ -159,7 +160,8 @@ struct CatLetterEnvelope: View {
                 .frame(width: Self.size.width, height: Self.size.height)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .workbenchButton(palette: theme.appearancePalette, card: true, quiet: true)
+        .workbenchCompanionStyle(theme)
         .accessibilityLabel(Text(verbatim: "打开" + sender.title))
         .help(Text(verbatim: sender.title))
     }
@@ -172,7 +174,7 @@ struct CatLetterCard: View {
     let close: () -> Void
     @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
     private let ruleHeight: CGFloat = 28
     private let messageSize: CGFloat = 16
 

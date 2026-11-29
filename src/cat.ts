@@ -1,3 +1,6 @@
+import { readMarkingChoices, type MarkingField } from './coat-layers/markings';
+import { breedCoverage } from './coat-layers/breed-coverage';
+import { coatBaseColors, type CoatBaseColor } from './coat-layers/base-color';
 import { readCatPhotoEarColors, readCatPhotoParts, type CatPhotoEarColors, type CatPhotoPartId } from './cat-photo-parts';
 import { readFurPatches, type FurPatch } from './cat-fur-patches';
 import { irisColors, nameLength, options, readConfig, type Config } from './model';
@@ -221,8 +224,10 @@ type CatPupilOverrides = Partial<{
   [Field in keyof CatPupilStyle as `${EyeSide}${Capitalize<Field>}`]: CatPupilStyle[Field];
 }>;
 export type CatEar = CatParts['ear'];
-export type CatConfig = Omit<CatParts, 'nose' | 'mouth' | 'tail' | 'clothing'> & CatPupilOverrides & LocalCatMarkings & {
+export type CatConfig = Omit<CatParts, 'nose' | 'mouth' | 'tail' | 'clothing'> & CatPupilOverrides & LocalCatMarkings & Partial<Record<MarkingField, string>> & {
   version: 1; name: string; frame: 'CAT'; furPatches?: FurPatch[];
+  coatCoverage?: string; coatDetail?: string; coatBaseColor?: CoatBaseColor;
+  coatFaceCoverage?: string; coatBodyCoverage?: string;
   photoCoatParts?: CatPhotoPartId[];
   photoEarColors?: CatPhotoEarColors;
   leftEar?: CatEar; rightEar?: CatEar;
@@ -239,6 +244,111 @@ export type CatConfig = Omit<CatParts, 'nose' | 'mouth' | 'tail' | 'clothing'> &
   mouth: CatParts['mouth'] | keyof typeof retiredMouthStyles;
   tail: CatParts['tail'] | keyof typeof retiredTailStyles;
 };
+const stockCoverage = { id: 'native', name: '品种原分布' } as const;
+const stockDetail = { id: 'native', name: '品种原纹' } as const;
+type CoatLayerChoice = { readonly id: string; readonly name: string; readonly secondary?: boolean };
+type CoatCoveragePreset = CoatLayerChoice & {
+  readonly faceCoverage: string;
+  readonly bodyCoverage: string;
+};
+type CoatLayerOptions = {
+  readonly coverage: readonly CoatLayerChoice[];
+  readonly detail: readonly CoatLayerChoice[];
+  readonly coveragePresets?: readonly CoatCoveragePreset[];
+  readonly faceCoverage?: readonly CoatLayerChoice[];
+  readonly bodyCoverage?: readonly CoatLayerChoice[];
+  readonly bodyOnlyPresets?: boolean;
+};
+const inheritCoverage = { id: 'native', name: '沿用整猫分布' } as const;
+// Keys are the selected cat palette, never the optional coat or the fallback art template.
+export const nativePaleInCoatDistribution: Readonly<Partial<Record<CatConfig['palette'], { face: boolean; body: boolean }>>> = {
+  ...Object.fromEntries(Object.entries(breedCoverage).flatMap(([palette, recipe]) =>
+    recipe ? [[palette, { face: recipe.nativeFace, body: recipe.nativeBody }]] : [])),
+  CC03: { face: true, body: true },
+  CC10: { face: false, body: false },
+  CC12: { face: true, body: true },
+};
+
+const calicoCoverageOptions = {
+  coverage: [stockCoverage, { id: 'low-white', name: '少白', secondary: true }, { id: 'high-white', name: '多白', secondary: true }],
+  coveragePresets: [
+    { id: 'all-none', name: '整猫无底色', faceCoverage: 'face-none', bodyCoverage: 'body-none' },
+    { id: 'all-mostly', name: '整猫近全浅底', faceCoverage: 'face-mostly', bodyCoverage: 'body-mostly' },
+  ],
+  faceCoverage: [
+    inheritCoverage,
+    { id: 'face-none', name: '无底色' },
+    { id: 'face-chin', name: '小下巴', secondary: true },
+    { id: 'face-muzzle', name: '窄口鼻', secondary: true },
+    { id: 'face-wide', name: '宽口鼻' },
+    { id: 'face-left', name: '画面左脸浅底' },
+    { id: 'face-right', name: '画面右脸浅底' },
+    { id: 'face-mostly', name: '近全浅底' },
+  ],
+  bodyCoverage: [
+    inheritCoverage,
+    { id: 'body-none', name: '无底色' },
+    { id: 'body-bib', name: '小胸斑' },
+    { id: 'body-bib-socks', name: '胸斑加短袜', secondary: true },
+    { id: 'body-broad', name: '大片浅底' },
+    { id: 'body-mostly', name: '近全浅底' },
+  ],
+} as const satisfies Omit<CoatLayerOptions, "detail">;
+
+const coatLayers: Partial<Record<CatConfig['palette'], CoatLayerOptions>> = {
+  CC01: {
+    coverage: [stockCoverage, { id: 'small-bib', name: '小白胸' }, { id: 'high-socks', name: '宽白胸高袜' }],
+    detail: [stockDetail, { id: 'fine-tabby', name: '细虎斑' }, { id: 'soft-tabby', name: '淡虎斑' }],
+  },
+  CC03: { ...calicoCoverageOptions, detail: [] },
+  CC10: {
+    ...calicoCoverageOptions,
+    // Its own original distribution already has no pale fur.
+    coveragePresets: calicoCoverageOptions.coveragePresets.filter(preset => preset.id !== 'all-none'),
+    detail: [],
+  },
+  CC12: {
+    ...calicoCoverageOptions,
+    detail: [stockDetail, { id: 'round-shoulders', name: '圆肩斑' }, { id: 'staggered-flanks', name: '错落侧斑' }],
+  },
+  CC04: {
+    coverage: [stockCoverage, { id: 'light-points', name: '浅重点' }, { id: 'wide-points', name: '宽重点' }],
+    detail: [stockDetail],
+  },
+};
+
+function coatOptionsForPalette(palette: CatConfig['palette'], localForAll: boolean): CoatLayerOptions | undefined {
+  const original = coatLayers[palette];
+  const recipe = localForAll ? breedCoverage[palette] : undefined;
+  if (!recipe) return original;
+  return {
+    coverage: recipe.bodyOnlyPresets ? [{ id: 'native', name: '无底色（原分布）' }] : original?.coverage ?? [stockCoverage],
+    detail: original?.detail ?? [],
+    coveragePresets: recipe.whole,
+    faceCoverage: recipe.face ? [inheritCoverage, ...recipe.face] : undefined,
+    bodyCoverage: [recipe.bodyOnlyPresets ? { id: 'native', name: '无底色' } : inheritCoverage, ...recipe.body],
+    bodyOnlyPresets: recipe.bodyOnlyPresets,
+  };
+}
+
+export function coatLayerOptions(config: CatConfig, localForAll = true): CoatLayerOptions | undefined {
+  const options = coatOptionsForPalette(config.palette, localForAll);
+  if (!options) return;
+  const plainStock = config.palette === 'CC09' || config.palette === 'CC11';
+  const stockMarkings = plainStock ? 'plain' : 'native';
+  const stockPattern = plainStock || config.palette === 'CC02' ? 'P03' : 'P00';
+  // These masks were authored against the stock markings. Keep saved
+  // local overlays available and offer the new selectors on their own base.
+  if (config.furPatches?.length || config.photoCoatParts?.length || config.photoEarColors
+    || config.whiteDistribution || config.coloredTail || config.calicoCrown || config.calicoCrownLayout
+    || config.calicoCrownTop || config.calicoFaceFinish
+    || config.pattern !== stockPattern
+    || config.bodyPattern !== stockMarkings || (config.bodyBase ?? 'native') !== 'native'
+    || (config.faceBase ?? 'native') !== 'native' || (config.cheekPattern ?? stockMarkings) !== stockMarkings
+    || (config.tailPattern ?? stockMarkings) !== stockMarkings || (config.forelegPatternSource ?? 'native') !== 'native') return;
+  return options;
+}
+
 export function catEarOnSide(config: Pick<CatConfig, 'ear' | 'leftEar' | 'rightEar'>, side: 'left' | 'right') {
   return (side === 'left' ? config.leftEar : config.rightEar) ?? config.ear;
 }
@@ -476,7 +586,21 @@ export function readPetConfig(input: unknown, {
   const furPatches = readFurPatches(data.furPatches);
   const photoCoatParts = readCatPhotoParts(data.photoCoatParts, data.palette);
   const photoEarColors = readCatPhotoEarColors(data.photoEarColors, photoCoatParts);
+  const layers = coatOptionsForPalette(data.palette as CatConfig['palette'], true);
   return {
+    ...(layers && typeof data.coatBaseColor === 'string' && Object.hasOwn(coatBaseColors, data.coatBaseColor)
+      ? { coatBaseColor: data.coatBaseColor } : {}),
+    ...(typeof data.coatCoverage === 'string' && layers?.coverage.some(option => option.id === data.coatCoverage)
+      ? { coatCoverage: data.coatCoverage } : {}),
+    ...(typeof data.coatFaceCoverage === 'string' && data.coatFaceCoverage !== 'native'
+      && layers?.faceCoverage?.some(option => option.id === data.coatFaceCoverage)
+      ? { coatFaceCoverage: data.coatFaceCoverage } : {}),
+    ...(typeof data.coatBodyCoverage === 'string' && data.coatBodyCoverage !== 'native'
+      && layers?.bodyCoverage?.some(option => option.id === data.coatBodyCoverage)
+      ? { coatBodyCoverage: data.coatBodyCoverage } : {}),
+    ...(typeof data.coatDetail === 'string' && layers?.detail.some(option => option.id === data.coatDetail)
+      ? { coatDetail: data.coatDetail } : {}),
+    ...readMarkingChoices(data),
     ...(furPatches.length ? { furPatches } : {}),
     ...(photoCoatParts.length ? { photoCoatParts } : {}),
     ...(Object.keys(photoEarColors).length ? { photoEarColors } : {}),

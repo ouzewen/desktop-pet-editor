@@ -170,6 +170,12 @@ for _, side in ipairs(sides) do
   end
 end
 
+if runtime then
+  local whiskers = celImage("shared", "whiskers.B3.left")
+  whiskers:drawImage(celImage("shared", "whiskers.B3.right"), Point(0, 0))
+  assert(whiskers:saveAs(app.fs.joinPath(output, "B3-whiskers.png")))
+end
+
 local function saveEarSwatches(id)
   local swatches = Image(4, 1, ColorMode.RGB)
   for sideIndex, side in ipairs(sides) do

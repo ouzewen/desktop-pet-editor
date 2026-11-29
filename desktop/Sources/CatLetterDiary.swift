@@ -1,12 +1,20 @@
 import Foundation
 
+enum PetProfileName {
+    static let unnamed = "小猫"
+
+    static func displayName(_ name: String?, explicitlyNamed: Bool?, presetNames: [String]) -> String {
+        let name = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isNamed = explicitlyNamed ?? !presetNames.contains(name)
+        return isNamed && !name.isEmpty ? name : unnamed
+    }
+}
+
 struct CatLetterSender {
     let name: String
 
     init(profileName: String?, explicitlyNamed: Bool?, presetNames: [String]) {
-        let profileName = (profileName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let isNamed = explicitlyNamed ?? !presetNames.contains(profileName)
-        name = isNamed && !profileName.isEmpty ? profileName : "小猫"
+        name = PetProfileName.displayName(profileName, explicitlyNamed: explicitlyNamed, presetNames: presetNames)
     }
 
     var title: String { "\(name)来信" }

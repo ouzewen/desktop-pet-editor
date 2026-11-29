@@ -91,7 +91,7 @@ struct ReminderListCard: View {
     @State private var rowFrames: [Int: CGRect] = [:]
     @GestureState private var reorderDrag: ReorderDrag?
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     private var trimmedDraft: String {
         model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -313,7 +313,7 @@ struct ReminderListCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .workbenchButton(palette: palette, card: true, quiet: true)
                 .disabled(model.isAdding)
                 .accessibilityLabel("编辑待办：\(entry.text)")
             }
@@ -440,7 +440,7 @@ struct ReminderInputCard: View {
     @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
     @FocusState private var focused: Bool
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     private var trimmed: String {
         model.text.trimmingCharacters(in: .whitespacesAndNewlines)

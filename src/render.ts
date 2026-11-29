@@ -3,18 +3,26 @@
 import { catPhotoPartFor } from './cat-photo-parts';
 import type { CatPhotoEarPigment } from './cat-photo-request';
 
-import { blackCatCoat, canChooseCatFaceBase, catEarOnSide, catCoatCards, catFeatureColors, catHeadphoneColors, catIrisColors, catKeepsBreedPigment, catPupilStyle, catPresets, catRenderConfig, readPetConfig, supportsCalicoFaceFinish, currentFurPatternColors, hasHoneyGoldFur, hasIndependentFur, hasShortCalicoChest, usesWhiteCatCoat,
+import { blackCatCoat, canChooseCatFaceBase, catEarOnSide, catCoatCards, catFeatureColors, catHeadphoneColors, catIrisColors, coatLayerOptions, catKeepsBreedPigment, catPupilStyle, catPresets, catRenderConfig, readPetConfig, supportsCalicoFaceFinish, currentFurPatternColors, hasHoneyGoldFur, hasIndependentFur, hasShortCalicoChest, usesWhiteCatCoat,
   type CatConfig, type CatEar, type CatPupilStyle, type CatRenderConfig, type FurPatternColors, type PetConfig } from './cat';
 import { connectedNeckFur, forelegFurPatches, furPatchColorAt, furPatchesFor, paintFurPatches, sittingForelegAt, sittingPawAt, type FurPatch, type FurPatchPart } from './cat-fur-patches';
 import type { CatCustomization, CatPixelEdits } from './cat-custom';
 import { applyCatInk, projectCatInk, type CatInkBounds, type CatInkGeometry, type CatInkSurface } from './cat-ink';
 import type { CatFileAction, CatFileActionPose } from './cat-file-action';
+import { calicoCoverageSpeckCleanup, calicoSpeckCleanup, leftCalicoCleanup } from './cat-left-calico-cleanup';
+import { paintCoatLayers, selectedCoatLayers, softenRecoloredBlackCuff, softenRecoloredWhiteCuff } from './coat-layers/paint';
+import { applyBreedCoverage, breedCoverage, coverageShapes, paintShortSocks, shortSockShape } from './coat-layers/breed-coverage';
+import { baseFurTint } from './coat-layers/base-color';
+import { cowFaceMask, paintCowFace, repairAmericanShorthairPaleNeck, repairBritishBluePaleJaw } from './coat-layers/cow-face';
+import { joinPaleNeck, joinsPaleNeck } from './coat-layers/pale-neck';
+import { adaptedCalicoDistribution, isSharedCalicoBodyChoice, paintAdaptedCalicoDistribution, paintSharedPaleCrown, sharedCalicoBodyShape } from './coat-layers/calico-distribution';
+import { markableTail, markingFields, paintMarkingLayers, restoreMarkingBacking, supportsMarkingField, type MarkingField } from './coat-layers/markings';
 import { listeningCell, warpListeningPixels } from './cat-listening';
 import { catPetLovePose, drawPetLoveTail, petLoveClear, petLoveGrid, protectPetLoveTailOpenings, warpPetLove } from './cat-pet-love';
 import { splitJellySprite, warpJellySprite, warpStretchSprite, type JellyPose } from './cat-jelly';
 import { standingEarPlan } from './cat-standing-ear-plan';
 import { isEarLiningPixel, paintBreedEars, paintInnerEarColor } from './cat-ears';
-import { coatPart, paintRecipeCoat, type CatCoatRecipeId, type RecipeCoat } from './cat-coat-recipe';
+import { coatPart, collapseNearFurSwatches, paintRecipeCoat, type CatCoatRecipeId, type RecipeCoat } from './cat-coat-recipe';
 import { recolorCatCoat, recolorPhotoInkBlack, type CatCoatSurface } from './cat-coat';
 import { isLaptopFur, paintBodyPattern, usesBodyPattern, usesNativeBodyStripes } from './cat-body-pattern';
 import { chinCoat, paintCatChin } from './cat-chin';
@@ -84,8 +92,39 @@ const historicalConvexMouthArtVersion = 'pixel80-v45';
 const combinedFeatureArtVersion = 'pixel80-v46';
 const siameseCleanBodyArtVersion = 'pixel80-v47';
 const continuousHeadFurArtVersion = 'pixel80-v48';
-export const currentCatArtVersion = continuousHeadFurArtVersion;
-export const catArtVersions = ['pixel80', 'pixel80-v2', 'pixel80-v3', 'pixel80-v4', 'pixel80-v5', 'pixel80-v6', 'pixel80-v7', 'pixel80-v8', 'pixel80-v9', 'pixel80-v10', 'pixel80-v11', 'pixel80-v12', 'pixel80-v13', 'pixel80-v14', 'pixel80-v15', 'pixel80-v16', 'pixel80-v17', 'pixel80-v18', 'pixel80-v19', 'pixel80-v20', 'pixel80-v21', 'pixel80-v22', coatSmileArtVersion, rearPawArtVersion, standingEarArtVersion, frontPawArtVersion, diluteEarMarkArtVersion, combinedRestingArtVersion, refinedRestingArtVersion, orangeStripeArtVersion, alignedTypingArtVersion, frontGloveArtVersion, sharedCheekArtVersion, orangeForeheadArtVersion, liHuaCrownArtVersion, goldenFlankArtVersion, goldenChinArtVersion, build84CatArtVersion, componentCatArtVersion, coatRecipeArtVersion, whiteChestArtVersion, independentEarArtVersion, centeredNoseArtVersion, historicalConvexMouthArtVersion, combinedFeatureArtVersion, siameseCleanBodyArtVersion, currentCatArtVersion] as const;
+const sharedCoatArtVersion = 'pixel80-v49';
+const cleanLeftCalicoArtVersion = 'pixel80-v50';
+const cleanCalicoSpecksArtVersion = 'pixel80-v51';
+const naturalCalicoEdgesArtVersion = 'pixel80-v52';
+const calicoNeckSeamsArtVersion = 'pixel80-v53';
+const calicoPaleEarArtVersion = 'pixel80-v54';
+const calicoRoundedJawArtVersion = 'pixel80-v55';
+const calicoCleanCheekArtVersion = 'pixel80-v56';
+const calicoNoBaseTailArtVersion = 'pixel80-v57';
+const calicoIndependentBodyArtVersion = 'pixel80-v58';
+const calicoCoveredOutlineArtVersion = 'pixel80-v59';
+const calicoPaleCrownArtVersion = 'pixel80-v60';
+const calicoSharedNoBaseArtVersion = 'pixel80-v61';
+const breedCoverageArtVersion = 'pixel80-v62';
+const softPawCuffArtVersion = 'pixel80-v63';
+const calicoNoBaseCheekArtVersion = 'pixel80-v64';
+const calicoSharedRoundedJawArtVersion = 'pixel80-v65';
+const calicoBibHindPawArtVersion = 'pixel80-v66';
+// The four standalone revisions remain readable for pixel edits saved during review.
+const integratedCoatArtVersion = 'pixel80-v67';
+const markingReplacementArtVersion = 'pixel80-v68';
+const sharedShortSockArtVersion = 'pixel80-v69';
+const whiteForepawArtVersion = 'pixel80-v70';
+const blackPaleNeckArtVersion = 'pixel80-v71';
+// The four review revisions each enable one change. New appearances get all four.
+const combinedCoatArtVersion = 'pixel80-v72';
+const paleNeckArtVersion = 'pixel80-v73';
+const selectableClosedEyeArtVersion = 'pixel80-v74';
+const americanPaleNeckArtVersion = 'pixel80-v75';
+const britishBluePaleJawArtVersion = 'pixel80-v76';
+const combinedHeadDetailArtVersion = 'pixel80-v77';
+export const currentCatArtVersion = combinedHeadDetailArtVersion;
+export const catArtVersions = ['pixel80', 'pixel80-v2', 'pixel80-v3', 'pixel80-v4', 'pixel80-v5', 'pixel80-v6', 'pixel80-v7', 'pixel80-v8', 'pixel80-v9', 'pixel80-v10', 'pixel80-v11', 'pixel80-v12', 'pixel80-v13', 'pixel80-v14', 'pixel80-v15', 'pixel80-v16', 'pixel80-v17', 'pixel80-v18', 'pixel80-v19', 'pixel80-v20', 'pixel80-v21', 'pixel80-v22', coatSmileArtVersion, rearPawArtVersion, standingEarArtVersion, frontPawArtVersion, diluteEarMarkArtVersion, combinedRestingArtVersion, refinedRestingArtVersion, orangeStripeArtVersion, alignedTypingArtVersion, frontGloveArtVersion, sharedCheekArtVersion, orangeForeheadArtVersion, liHuaCrownArtVersion, goldenFlankArtVersion, goldenChinArtVersion, build84CatArtVersion, componentCatArtVersion, coatRecipeArtVersion, whiteChestArtVersion, independentEarArtVersion, centeredNoseArtVersion, historicalConvexMouthArtVersion, combinedFeatureArtVersion, siameseCleanBodyArtVersion, continuousHeadFurArtVersion, sharedCoatArtVersion, cleanLeftCalicoArtVersion, cleanCalicoSpecksArtVersion, naturalCalicoEdgesArtVersion, calicoNeckSeamsArtVersion, calicoPaleEarArtVersion, calicoRoundedJawArtVersion, calicoCleanCheekArtVersion, calicoNoBaseTailArtVersion, calicoIndependentBodyArtVersion, calicoCoveredOutlineArtVersion, calicoPaleCrownArtVersion, calicoSharedNoBaseArtVersion, breedCoverageArtVersion, softPawCuffArtVersion, calicoNoBaseCheekArtVersion, calicoSharedRoundedJawArtVersion, calicoBibHindPawArtVersion, integratedCoatArtVersion, markingReplacementArtVersion, sharedShortSockArtVersion, whiteForepawArtVersion, blackPaleNeckArtVersion, combinedCoatArtVersion, paleNeckArtVersion, selectableClosedEyeArtVersion, americanPaleNeckArtVersion, britishBluePaleJawArtVersion, combinedHeadDetailArtVersion] as const;
 export type CatArtVersion = typeof catArtVersions[number];
 const liHuaCoatAssets = {
   'pixel80-v13': { head: liHuaCoatPath + 'head', body: liHuaCoatPath + 'body' },
@@ -166,6 +205,7 @@ export function catArtVersionForCustomization(custom?: CatCustomization): CatArt
 export type CatEdge = 'left' | 'right' | 'bottom';
 export type CatPose = {
   artVersion?: CatArtVersion;
+  replacementMarkings?: readonly MarkingField[];
   approvedStockIdle?: boolean;
   faceEdges?: boolean;
   legacyConvexMouth?: boolean;
@@ -1104,20 +1144,20 @@ const tailPaintLayers = new WeakMap<HTMLImageElement, { key: string; raw: HTMLCa
 const tailBodyLayers = new WeakMap<CatLayer, { key: string; canvas: HTMLCanvasElement }>();
 
 function selectedTail(config: CatRenderConfig, typing: boolean, layout: TypingLayout | undefined,
-  outlineVersion: OutlineVersion, version: TailArtVersion, liHua: LiHuaStyle = false) {
+  outlineVersion: OutlineVersion, version: TailArtVersion, liHua: LiHuaStyle = false, noPaleTip = false) {
   const shared = Object.hasOwn(sharedTailStyles, config.tail);
   const path = shared ? tailArtPaths[version] : tailPath;
   const asset = path + (typing ? 'typing' : 'idle') + '_' + config.tail;
   const source = imageFor(asset);
   const ink = liHua ? liHuaPigments(liHua).ink : pixel80SharedInk(config, outlineVersion);
   const key = catPatternCacheKey({ ...config, bodyPattern: config.tailPattern ?? config.bodyPattern, bodyBase: undefined })
-    + (ink ? '/' + ink.join(',') : '') + '/' + liHua;
+    + (ink ? '/' + ink.join(',') : '') + '/' + liHua + '/' + noPaleTip;
   let cached = tailPaintLayers.get(source);
   if (cached?.key !== key) {
     const { canvas, ctx } = makeLayer(CAT_SIZE);
     ctx.drawImage(source, 0, 0);
     const pixels = ctx.getImageData(0, 0, CAT_SIZE, CAT_SIZE);
-    paintCatTail(pixels, readBodyPixels(asset + '_patterns'), config, ink, liHua);
+    paintCatTail(pixels, readBodyPixels(asset + '_patterns'), config, ink, liHua, noPaleTip);
     if (inkBlackProfile(config)) recolorPhotoInkBlack(pixels);
     const pattern = config.tailPattern ?? config.bodyPattern;
     if (asset === tailPath + 'idle_CT05' && (pattern === 'plain' || pattern === 'native') && hasHoneyGoldFur(config)) {
@@ -1455,8 +1495,13 @@ const standingEarMasks = new Map<string, Uint8ClampedArray>();
 const standingEarSwatches = new Map<string, readonly number[]>();
 const componentStockColors = new Map<string, Uint8ClampedArray>();
 
+function hasSharedCoatArt(version?: CatArtVersion) {
+  return version === sharedCoatArtVersion || hasCleanCalicoFur(version);
+}
+
 function usesArtFeature(version: CatArtVersion | undefined, feature: CatArtVersion) {
-  return version === feature || version === combinedFeatureArtVersion || version === siameseCleanBodyArtVersion || version === currentCatArtVersion;
+  return version === feature || version === combinedFeatureArtVersion || version === siameseCleanBodyArtVersion
+    || version === continuousHeadFurArtVersion || hasSharedCoatArt(version);
 }
 
 export function hasCuratedCoatRecipes(version?: CatArtVersion) {
@@ -1487,7 +1532,7 @@ const siameseCleanBodyLayers = new WeakMap<CatLayer, Map<string, CatLayer>>();
 const siameseCleanBodyCoats = new Map<string, CatLayer>();
 
 function withSiameseCleanBody(source: CatLayer, coat: 'native' | 'siameseWarm' | 'siameseCool', version?: CatArtVersion) {
-  if ((version !== siameseCleanBodyArtVersion && version !== continuousHeadFurArtVersion)
+  if ((version !== siameseCleanBodyArtVersion && !hasContinuousHeadFur(version))
     || !pixel80Keys.has(siameseCleanBodyPath)) return source;
   let versions = siameseCleanBodyLayers.get(source);
   if (!versions) siameseCleanBodyLayers.set(source, versions = new Map());
@@ -1515,9 +1560,116 @@ function withSiameseCleanBody(source: CatLayer, coat: 'native' | 'siameseWarm' |
   return canvas;
 }
 
-function componentRecipeStock(id: string, version?: CatArtVersion) {
+type LeftCalicoRecipe = keyof typeof leftCalicoCleanup;
+
+function hasCleanCalicoFur(version?: CatArtVersion) {
+  return version === cleanLeftCalicoArtVersion || hasCalicoSpeckCleanup(version);
+}
+
+function hasCalicoSpeckCleanup(version?: CatArtVersion) {
+  return version === cleanCalicoSpecksArtVersion || version === naturalCalicoEdgesArtVersion || version === calicoNeckSeamsArtVersion
+    || version === calicoPaleEarArtVersion || version === calicoRoundedJawArtVersion
+    || version === calicoCleanCheekArtVersion || version === calicoNoBaseTailArtVersion
+    || hasIndependentCalicoBody(version);
+}
+
+function hasIndependentCalicoBody(version?: CatArtVersion) {
+  return version === calicoIndependentBodyArtVersion || hasCalicoCoveredOutline(version);
+}
+
+function hasCalicoCoveredOutline(version?: CatArtVersion) {
+  return version === calicoCoveredOutlineArtVersion || hasCalicoPaleCrown(version);
+}
+
+function hasCalicoPaleCrown(version?: CatArtVersion) {
+  return version === calicoPaleCrownArtVersion || hasCalicoSharedNoBase(version);
+}
+
+function hasBreedCoverage(version?: CatArtVersion) {
+  return version === breedCoverageArtVersion || version === softPawCuffArtVersion || version === calicoNoBaseCheekArtVersion
+    || version === calicoSharedRoundedJawArtVersion || version === calicoBibHindPawArtVersion || hasIntegratedCoatArt(version);
+}
+
+function hasIntegratedCoatArt(version?: CatArtVersion) {
+  return version === integratedCoatArtVersion || version === markingReplacementArtVersion
+    || version === sharedShortSockArtVersion || version === whiteForepawArtVersion
+    || version === blackPaleNeckArtVersion || version === combinedCoatArtVersion || version === paleNeckArtVersion || version === selectableClosedEyeArtVersion || version === americanPaleNeckArtVersion || version === britishBluePaleJawArtVersion
+    || version === combinedHeadDetailArtVersion;
+}
+
+function usesCoatRevision(version: CatArtVersion | undefined, revision: CatArtVersion) {
+  return version === revision || version === combinedCoatArtVersion || version === paleNeckArtVersion || version === selectableClosedEyeArtVersion || version === americanPaleNeckArtVersion || version === britishBluePaleJawArtVersion
+    || version === combinedHeadDetailArtVersion;
+}
+
+function hasCalicoSharedNoBase(version?: CatArtVersion) {
+  return version === calicoSharedNoBaseArtVersion || hasBreedCoverage(version);
+}
+
+function hasLeftCalicoCleanup(id: string, version?: CatArtVersion): id is LeftCalicoRecipe {
+  return hasCleanCalicoFur(version) && Object.hasOwn(leftCalicoCleanup, id);
+}
+
+type CalicoFurCells = readonly (readonly [x: number, y: number, donorX: number, donorY: number])[];
+
+function paintCalicoFur({ data, width }: ImageData, cells: CalicoFurCells, excluded?: ReadonlySet<number>,
+  isolatedOnly = false,
+) {
+  const grid = width / 80;
+  const center = (x: number, y: number) =>
+    ((y * grid + Math.floor(grid / 2)) * width + x * grid + Math.floor(grid / 2)) * 4;
+  const source = isolatedOnly ? data.slice() : data;
+  for (const [x, y, donorX, donorY] of cells) {
+    if (excluded?.has(y * 80 + x)) continue;
+    if (isolatedOnly) {
+      const target = center(x, y);
+      const neighbors = [center(x - 1, y), center(x + 1, y), center(x, y - 1), center(x, y + 1)];
+      // The authored shoulder sites can still belong to a continuous
+      // stripe when the selected face reaches farther down that side.
+      if (neighbors.some(n => source[n] === source[target] && source[n + 1] === source[target + 1]
+        && source[n + 2] === source[target + 2])) continue;
+    }
+    const sample = center(donorX, donorY);
+    if (data[sample + 3] !== 255) continue;
+    const ink = data.subarray(sample, sample + 3);
+    for (let dy = 0; dy < grid; dy++) for (let dx = 0; dx < grid; dx++) {
+      const target = ((y * grid + dy) * width + x * grid + dx) * 4;
+      if (data[target + 3] === 255) data.set(ink, target);
+    }
+  }
+}
+
+const cleanCalicoLayers = new WeakMap<CatLayer, { key: string; canvas: HTMLCanvasElement }>();
+function withCleanLeftCalicoMarks(source: CatLayer, id: LeftCalicoRecipe, version?: CatArtVersion, headOnly = false) {
+  const key = `${id}/${version}/${headOnly}`;
+  const saved = cleanCalicoLayers.get(source);
+  if (saved?.key === key) return saved.canvas;
+  const { canvas, ctx } = makeLayer(source.width);
+  ctx.drawImage(source, 0, 0);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  paintCalicoFur(pixels, leftCalicoCleanup[id]);
+  if (hasCalicoSpeckCleanup(version)) {
+    const cells = calicoSpeckCleanup[id];
+    paintCalicoFur(pixels, headOnly ? cells.filter(([, y]) => y < 44) : cells);
+  }
+  ctx.putImageData(pixels, 0, 0);
+  cleanCalicoLayers.set(source, { key, canvas });
+  return canvas;
+}
+
+function componentRecipeStock(id: string, version?: CatArtVersion, clean = true) {
   const source = withWhiteChest(imageFor(catComponentRecipePath + id + '-stock'), id, version);
-  return id === 'siamese' ? withSiameseCleanBody(source, 'native', version) : source;
+  if (id === 'siamese') return withSiameseCleanBody(source, 'native', version);
+  return clean && hasLeftCalicoCleanup(id, version) ? withCleanLeftCalicoMarks(source, id, version) : source;
+}
+
+function leftCalicoHeadRecipe(look: CatRenderConfig, version?: CatArtVersion): LeftCalicoRecipe | undefined {
+  if (!hasCleanCalicoFur(version) || look.palette !== 'CC03' || look.pattern !== 'P00'
+    || look.calicoCrown || look.calicoFaceFinish || look.faceBase === 'solid'
+    || look.furPatches?.length || look.photoCoatParts?.length || look.photoEarColors) return;
+  if (look.coat === 'breed:CC12' || look.coat === 'diluteMist' || look.coat === 'dilutePeach') return 'CC12';
+  if (look.coat === 'breed:CC10' || look.coat === 'tortieAmber' || look.coat === 'tortieWalnut') return 'CC10';
+  if (look.coat === 'native' || look.coat === 'calicoApricot' || look.coat === 'calicoCinnamon') return 'calico';
 }
 
 function standingEarMask(side: CatPhotoEarSide, recipe: boolean) {
@@ -1730,6 +1882,14 @@ function withPhotoEarMarks(source: CatLayer, config: FrontHeadConfig, layout?: C
 
 type HiddenGlints = readonly [boolean, boolean];
 
+function usesSelectableClosedEyes(version?: CatArtVersion) {
+  return version === selectableClosedEyeArtVersion || version === combinedHeadDetailArtVersion;
+}
+
+function usesOrangeClosedEyes(config: CatRenderConfig, version?: CatArtVersion) {
+  return config.palette === 'CC01' && config.eye === 'Y02' && usesSelectableClosedEyes(version);
+}
+
 function catHeadEye(config: CatRenderConfig, typing: boolean, frame: number) {
   return !typing && frame >= 25 && frame <= 26 ? 'Y02' : config.eye;
 }
@@ -1831,7 +1991,6 @@ export function catNaturalSwatches(appearance: CatConfig) {
     earColor: hex(sample(base + 'ear_upright', 80, 53)),
     noseColor: hex(nativeNoseColor(palette)),
     eyeColor,
-    innerEyeColor,
     singleEyeColor: orange ? innerEyeColor : eyeColor,
   };
 }
@@ -2079,26 +2238,43 @@ function drawCatFaceParts(
   if (reviewedSmile) drawCoatRestingSmile(ctx, config, tip, undefined, true);
 }
 
+function coatExpressionInk(config: CatRenderConfig) {
+  const { coat, palette, mouthContrast } = config;
+  const black = coat === 'jetBlack' || coat === 'blackSmoke' || coat === 'blackWarm' || palette === 'CC02' && coat === 'native';
+  const tortie = coat === 'breed:CC10' || coat === 'tortieAmber' || coat === 'tortieWalnut';
+  return black && mouthContrast === 'light' ? '#ADA4B0'
+    : coat === 'jetBlack' ? '#5A5053'
+    : tortie ? mouthContrast === 'light' ? '#C89D8F' : '#74554D' : undefined;
+}
+
+function coatSmileColor(config: CatRenderConfig, fur?: Uint8ClampedArray, ink?: string) {
+  if (ink) return ink;
+  const rgb = pixel80CatOutline(config);
+  // Cross-palette presets can put dark ink over charcoal muzzle fur.
+  // Preserve the selected pigment's hue while restoring line contrast.
+  if (fur?.[3] === 255) {
+    const luminance = (r: number, g: number, b: number) => (r * 3 + g * 6 + b) / 10;
+    const furLight = luminance(fur[0]!, fur[1]!, fur[2]!);
+    const inkLight = luminance(...rgb);
+    if (Math.abs(inkLight - furLight) < 42) {
+      const adjustment = furLight < 110 ? furLight + 62 - inkLight : furLight - 62 - inkLight;
+      const channels = rgb.map(channel => Math.max(0, Math.min(255, Math.round(channel + adjustment))));
+      return `rgb(${channels.join(', ')})`;
+    }
+  }
+  return `rgb(${rgb.join(', ')})`;
+}
+
 function drawCoatRestingSmile(ctx: CanvasRenderingContext2D, config: CatRenderConfig, tip: number, ink?: string,
   maskFur = false,
 ) {
   const grid = CAT_SIZE / 80;
-  const rgb = pixel80CatOutline(config);
-  let color = ink ?? `rgb(${rgb.join(', ')})`;
+  let fur: Uint8ClampedArray | undefined;
   if (!ink && !maskFur) {
-    // Cross-palette presets can put dark ink over charcoal muzzle fur.
-    // Preserve the selected pigment's hue while restoring line contrast.
     const point = ctx.getTransform().transformPoint(new DOMPoint(32.5 * grid, 36.5 * grid));
-    const fur = ctx.getImageData(Math.floor(point.x), Math.floor(point.y), 1, 1).data;
-    const luminance = (r: number, g: number, b: number) => (r * 3 + g * 6 + b) / 10;
-    const furLight = luminance(fur[0]!, fur[1]!, fur[2]!);
-    const inkLight = luminance(...rgb);
-    if (fur[3] === 255 && Math.abs(inkLight - furLight) < 42) {
-      const adjustment = furLight < 110 ? furLight + 62 - inkLight : furLight - 62 - inkLight;
-      const channels = rgb.map(channel => Math.max(0, Math.min(255, Math.round(channel + adjustment))));
-      color = `rgb(${channels.join(', ')})`;
-    }
+    fur = ctx.getImageData(Math.floor(point.x), Math.floor(point.y), 1, 1).data;
   }
+  const color = coatSmileColor(config, fur, ink);
   const stemTop = Math.min(32 * grid, tip + 1);
   ctx.save();
   ctx.fillStyle = color;
@@ -2117,7 +2293,8 @@ function drawCatGlints(
   ctx: CanvasRenderingContext2D, config: CatRenderConfig, typing: boolean, frame: number, gaze: Gaze, scale: number,
   hidden?: HiddenGlints, artVersion?: CatArtVersion,
 ) {
-  if (!catGlintAperture(config, typing, frame) || (hidden?.[0] && hidden[1])) return;
+  if (usesOrangeClosedEyes(config, artVersion)
+    || !catGlintAperture(config, typing, frame) || (hidden?.[0] && hidden[1])) return;
   const orange = config.palette === 'CC01';
   const leftEdge = orange ? horizontalGazeRange.min : -12;
   const { x, y } = gaze.space === 'pointer'
@@ -2273,8 +2450,12 @@ const layeredEyeBacking = {
   CC04: 'siamese', CC05: 'british_blue', CC06: 'american_shorthair', CC08: 'ragdoll',
 } as const;
 
+function hasContinuousHeadFur(version?: CatArtVersion) {
+  return version === continuousHeadFurArtVersion || hasSharedCoatArt(version);
+}
+
 function authoredEyeBacking(config: CatRenderConfig, version?: CatArtVersion) {
-  if (version !== continuousHeadFurArtVersion || config.faceBase === 'solid'
+  if (!hasContinuousHeadFur(version) || config.faceBase === 'solid'
     || !Object.hasOwn(layeredEyeBacking, config.palette)) return;
   const id = layeredEyeBacking[config.palette as keyof typeof layeredEyeBacking];
   const asset = catComponentRecipePath + id + '-eyes-backing';
@@ -2284,7 +2465,7 @@ function authoredEyeBacking(config: CatRenderConfig, version?: CatArtVersion) {
 function sharedPatternHead(config: CatRenderConfig, effort: boolean, earLayout?: CatPose['earLayout'], cleanEyeRim = false, artVersion?: CatArtVersion) {
   const sharedNose = Object.hasOwn(sharedNoseStyles, config.nose);
   const sharedMouth = Object.hasOwn(sharedMouthStyles, config.mouth);
-  const key = `${facePatternCacheKey(config)}/${config.pattern}/${earPairKey(config)}/${config.earColor}/${effort}/${earLayout}/${sharedNose}/${sharedMouth}/${cleanEyeRim}/${config.calicoCrown}/${config.calicoCrownLayout}/${config.calicoCrownTop}/${artVersion === continuousHeadFurArtVersion}`;
+  const key = `${facePatternCacheKey(config)}/${config.pattern}/${earPairKey(config)}/${config.earColor}/${effort}/${earLayout}/${sharedNose}/${sharedMouth}/${cleanEyeRim}/${config.calicoCrown}/${config.calicoCrownLayout}/${config.calicoCrownTop}/${hasContinuousHeadFur(artVersion)}`;
   const cached = sharedPatternHeads.get(key);
   if (cached) return cached;
   const { palette } = config;
@@ -2293,7 +2474,7 @@ function sharedPatternHead(config: CatRenderConfig, effort: boolean, earLayout?:
   const crown = calicoCrownAsset(config);
   const original = imageFor(crown ? crown + 'head' : path + (orange ? 'head_base' : 'head'));
   const coatBacking = authoredEyeBacking(config, artVersion);
-  const crownBacking = artVersion === continuousHeadFurArtVersion && crown && config.calicoCrownLayout === 'high-cap'
+  const crownBacking = hasContinuousHeadFur(artVersion) && crown && config.calicoCrownLayout === 'high-cap'
     ? calicoCrownContinuityPath + config.calicoCrown : undefined;
   const backing = crownBacking ?? coatBacking;
   const base = backing && pixel80Keys.has(backing)
@@ -2853,6 +3034,66 @@ function drawCatFaceEdges(
   ctx.restore();
 }
 
+const sharedWhiskersPath = catComponentRecipePath + 'B3-whiskers';
+const sharedWhiskerHeads = new WeakMap<CatLayer, CatLayer>();
+
+function withSharedWhiskers(head: CatLayer) {
+  const cached = sharedWhiskerHeads.get(head);
+  if (cached) return cached;
+  const { canvas, ctx } = makeLayer(CAT_SIZE);
+  ctx.drawImage(head, 0, 0);
+  const image = ctx.getImageData(0, 0, CAT_SIZE, CAT_SIZE);
+  const { data } = image;
+  const stock = componentStockPixels('orange');
+  const whiskers = restingOutlinePixels(imageFor(sharedWhiskersPath)).data;
+  const step = CAT_SIZE / 80;
+  const center = (x: number, y: number) => ((y * step + 2) * CAT_SIZE + x * step + 2) * 4;
+  const colorAt = (x: number, y: number) => data.slice(center(x, y), center(x, y) + 4);
+  const paint = (x: number, y: number, color: Uint8ClampedArray) => {
+    for (let dy = 0; dy < step; dy++) for (let dx = 0; dx < step; dx++) {
+      data.set(color, ((y * step + dy) * CAT_SIZE + x * step + dx) * 4);
+    }
+  };
+  const transparent = new Uint8ClampedArray(4);
+  for (const side of [
+    { from: 10, to: 16, edge: 13, oldNear: 14, oldInner: [15, 16], fur: 17 },
+    { from: 58, to: 65, edge: 61, oldNear: 61, oldInner: [58, 59], fur: 57 },
+  ]) {
+    const edge = colorAt(side.edge, 34);
+    const cheek = colorAt(side.fur, 35);
+    const ink = edge.slice();
+    // Dark coats use a lighter local ink so the whisker root reads on fur.
+    if (cheek[0]! + cheek[1]! + cheek[2]! < 168
+      && ink[0]! + ink[1]! + ink[2]! < 132) {
+      for (let c = 0; c < 3; c++) ink[c] = cheek[c]! + 36;
+    }
+    for (const y of [32, 36, 39]) {
+      for (let x = side.from; x <= side.to; x++) {
+        if (!stock[(y * 80 + x) * 4 + 3]) paint(x, y, transparent);
+      }
+    }
+    // Restore the cheek edge and only the baked legacy ink immediately inside
+    // it. The donor is local to this cheek and row, including custom patches.
+    for (const [y, edgeX, oldCells] of [
+      [32, side.edge, [side.oldNear]],
+      [33, side.edge, side.oldInner],
+      [36, side.edge < 38 ? 14 : 60, side.oldInner],
+    ] as const) {
+      const fur = colorAt(side.fur, y);
+      for (const x of oldCells) {
+        if (x !== edgeX && !pixelDiffers(edge, colorAt(x, y), 0)) paint(x, y, fur);
+      }
+      paint(edgeX, y, edge);
+    }
+    for (let y = 31; y <= 39; y++) for (let x = side.from; x <= side.to; x++) {
+      if (whiskers[(y * 80 + x) * 4 + 3]) paint(x, y, ink);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  sharedWhiskerHeads.set(head, canvas);
+  return canvas;
+}
+
 const orangeForeheadLayers = new WeakMap<CatLayer, CatLayer>();
 let orangeForeheadPixels: ImageData | undefined;
 
@@ -2892,10 +3133,10 @@ function withDiluteCrownMark(source: CatLayer) {
 
 export function drawCatHead(
   ctx: CanvasRenderingContext2D, appearance: CatConfig | CatRenderConfig, typing: boolean, frame: number, gaze: Gaze,
-  { scale = 1, earLayout, hideGlints, markingLayout, legacyNoseOutline, outlineVersion = 'adaptive',
+  { scale = 1, earLayout, hideGlints, omitEyes = false, markingLayout, legacyNoseOutline, outlineVersion = 'adaptive',
     closeEyes = false, maskFur = false, petLoveEyes = false, faceEdges = false, artVersion, legacyConvexMouth, mouthOnly = false, omitMouth = false, ...typingPose }:
     TypingEffects & Pick<CatPose, 'earLayout' | 'markingLayout' | 'outlineVersion' | 'legacyNoseOutline' | 'faceEdges' | 'artVersion' | 'legacyConvexMouth'>
-      & { scale?: number; hideGlints?: HiddenGlints; closeEyes?: boolean; maskFur?: boolean; petLoveEyes?: boolean; mouthOnly?: boolean; omitMouth?: boolean } = {},
+      & { scale?: number; hideGlints?: HiddenGlints; closeEyes?: boolean; maskFur?: boolean; petLoveEyes?: boolean; mouthOnly?: boolean; omitMouth?: boolean; omitEyes?: boolean } = {},
 ) {
   const animation = typingPose.typingAnimation ?? currentTypingAnimation;
   const mode = typingPose.typingMode ?? 'gentle';
@@ -2918,11 +3159,11 @@ export function drawCatHead(
   const path = orange ? orangePath : breedPath(palette);
   const eye = catHeadEye(config, typing, frame);
   const effort = hasEffortEyes(typing, frame, typingPose);
-  const blinkPath = !orange && eye === 'Y02' && !effort && !closeEyes
-    ? breedPath(sharedBreedParts[palette]) + 'eye_Y02' : undefined;
+  const blinkPath = (!orange || usesOrangeClosedEyes(config, artVersion)) && eye === 'Y02' && !effort && !closeEyes
+    ? breedPath(orange ? 'CC03' : sharedBreedParts[palette]) + 'eye_Y02' : undefined;
   const blink = blinkPath !== undefined && pixel80Keys.has(blinkPath);
-  const eyesClosed = effort || closeEyes || blink;
-  const cleanEyeRim = !orange && (closeEyes || blink || (effort && effectsAnimation === 'reference-v2'
+  const eyesClosed = effort || closeEyes || blink || omitEyes;
+  const cleanEyeRim = !orange && (closeEyes || blink || omitEyes || (effort && effectsAnimation === 'reference-v2'
     && (typingPose.typingInkVersion ?? currentTypingInkVersion) === currentTypingInkVersion));
   const leftPupil = catPupilStyle(config, 'left');
   const rightPupil = catPupilStyle(config, 'right');
@@ -2932,13 +3173,9 @@ export function drawCatHead(
     ? mode === 'frenzy' ? 'smile' : mode === 'fast' ? firstHalf ? 'smile' : 'flat' : undefined
     : undefined;
   const patches = furPatchesFor(config.furPatches, 'head');
-  const lightMouth = config.mouthContrast === 'light';
   const blackCoat = config.coat === 'jetBlack' || config.coat === 'blackSmoke' || config.coat === 'blackWarm'
     || (config.palette === 'CC02' && config.coat === 'native');
-  const tortieCoat = config.coat === 'breed:CC10' || config.coat === 'tortieAmber' || config.coat === 'tortieWalnut';
-  const expressionInk = blackCoat && lightMouth ? '#ADA4B0'
-    : config.coat === 'jetBlack' ? '#5A5053'
-    : tortieCoat ? (lightMouth ? '#C89D8F' : '#74554D') : undefined;
+  const expressionInk = coatExpressionInk(config);
   const patchGuide = patches.length ? headPatchGuide(faceConfig) : undefined;
   const neck = connectedNeckFur(config.furPatches);
   const headPart = catPhotoPartFor(config.photoCoatParts, 'head', config.palette, config.coat);
@@ -2963,6 +3200,11 @@ export function drawCatHead(
     && look.palette === 'CC03' && look.coat === 'breed:CC12' && look.faceBase !== 'solid' && look.pattern === 'P00'
     && usesStockDetails(look) && catEarOnSide(look, 'left') === 'CE01' && !look.photoEarColors?.left
     && !catPhotoPartFor(look.photoCoatParts, 'ear-left', look.palette, look.coat) && pixel80Keys.has(diluteEarMarkPatch);
+  const sharedWhiskers = hasSharedCoatArt(artVersion) && !typing && faceEdges && !closeEyes
+    && earLayout !== 'legacy' && markingLayout !== 'legacy' && outlineVersion === 'adaptive' && !legacyNoseOutline
+    && pixel80Keys.has(sharedWhiskersPath)
+    && !breedRestFace(selected, facePatternConfig(selected), artVersion)
+    && !catRestFaceEdgeBreed(selected, facePatternConfig(selected));
   let effortFur: CatLayer | undefined;
   if (markingLayout === 'legacy' && !patches.length && !authoredHeadPart && !calicoCrownAsset(config)) {
     const head = imageFor(path + (orange ? 'head_base' : 'head'));
@@ -3009,9 +3251,14 @@ export function drawCatHead(
     } else {
       effortFur = mixed;
     }
-    ctx.drawImage(effortFur, 0, 0);
+    const cleanup = !maskFur && leftCalicoHeadRecipe(config, artVersion);
+    if (cleanup) {
+      if (!independentCrown && diluteMark(config)) effortFur = withDiluteCrownMark(effortFur);
+      effortFur = withCleanLeftCalicoMarks(effortFur, cleanup, artVersion, true);
+    }
+    ctx.drawImage(sharedWhiskers ? withSharedWhiskers(effortFur) : effortFur, 0, 0);
   }
-  if (!independentCrown && diluteMark(config)) {
+  if (!independentCrown && diluteMark(config) && (maskFur || !leftCalicoHeadRecipe(config, artVersion))) {
     ctx.drawImage(imageFor(diluteEarMarkPatch), 0, 0, CAT_SIZE, CAT_SIZE);
   }
   if (maskFur) {
@@ -3039,7 +3286,7 @@ export function drawCatHead(
     ctx.putImageData(image, 0, 0);
     ctx.globalCompositeOperation = 'destination-out';
   }
-  if (blink && blinkPath) {
+  if (!omitEyes && blink && blinkPath) {
     const darkFur = effortFur && darkFurBehindEffortEyes(effortFur);
     const blinkInk = (side: 0 | 1) => {
       const color = inkOverDarkPatch(patches, effortEyeCenters[side], 114)
@@ -3108,7 +3355,7 @@ export function drawCatHead(
       return color ? coloredCatIris(path, color) : imageFor(path);
     };
     drawEyePair(ctx, expression(0), expression(1));
-  } else if (!closeEyes) {
+  } else if (!closeEyes && !omitEyes) {
     drawCatGlints(ctx, config, typing, frame, gaze, scale, hideGlints, artVersion);
   }
   if (petLoveEyes) {
@@ -3129,6 +3376,10 @@ export function drawCatHead(
   }
   if (faceEdges && !typing && !closeEyes && earLayout !== 'legacy' && markingLayout !== 'legacy'
     && outlineVersion === 'adaptive' && !legacyNoseOutline) drawCatFaceEdges(ctx, selected, facePatternConfig(selected), maskFur, artVersion, mouthOnly || omitMouth);
+  if (sharedWhiskers && maskFur) {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.drawImage(imageFor(sharedWhiskersPath), 0, 0, CAT_SIZE, CAT_SIZE);
+  }
   const accessory = catAccessoryLayer(config);
   if (accessory) ctx.drawImage(accessory, 0, 0);
   if (effort && !referenceEffects) {
@@ -3605,7 +3856,7 @@ function catBodyInkGeometry(
   // do not change which part owns an edited pixel.
   const armMode = animation === 'reference-v2' || (isFrontTyping(animation) && !frenzyPaws) ? '' : mode;
   const geometryFrame = frontPaws ? frame % frontTyping.pawFrames : frame;
-  const poseKey = typing ? `${animation}/${layout}/${laptopVersion}/${armMode}/${geometryFrame}` : 'idle';
+  const poseKey = typing ? `${animation}/${layout}/${laptopVersion}/${armMode}/${geometryFrame}/${Boolean(arms)}` : 'idle';
   const key = `${config.palette}/${config.tail}/${tailArtVersion}/${poseKey}/${layers.retouch}`;
   const cached = bodyInkCache.get(key);
   if (cached) return cached;
@@ -3927,11 +4178,11 @@ export function visiblePhotoFur(
 
 function drawCatFront(ctx: CanvasRenderingContext2D, config: CatRenderConfig, typing: boolean, frame: number, gaze: Gaze, pose: CatPose,
   closeEyes = false, liftedPaws: readonly FrontPaw[] = [], restingAppearance?: CatConfig,
+  bareFace?: { omitEyes?: boolean; omitMouth?: boolean },
 ) {
   const layers = frontCatLayers(config, typing, frame, pose);
   const { body, frontPaws, laptop, raisedPaws, mode, animation, outlineVersion, laptopVersion } = layers;
-  const recipe = restingAppearance && coatRecipeFor(restingAppearance, pose);
-  const stock = recipe ? recipe.art.canvas : restingAppearance && approvedStockIdle(restingAppearance, pose);
+  const stock = restingAppearance && restingPawArt(restingAppearance, pose);
   const arms = restingAppearance && frontPaws ? pawsFromRestingArt(frontPaws, stock || body) : layers.arms;
   const layout = pose.typingLayout;
   const custom = pose.custom;
@@ -3948,7 +4199,7 @@ function drawCatFront(ctx: CanvasRenderingContext2D, config: CatRenderConfig, ty
     : legacyCustom?.idleTorso;
   const fullEdits = edits?.full;
   const headOptions = {
-    closeEyes, legacyConvexMouth: pose.legacyConvexMouth, scale: placement.scale, earLayout: pose.earLayout, faceEdges: pose.faceEdges, artVersion: pose.artVersion,
+    ...bareFace, closeEyes, legacyConvexMouth: pose.legacyConvexMouth, scale: placement.scale, earLayout: pose.earLayout, faceEdges: pose.faceEdges, artVersion: pose.artVersion,
     markingLayout: pose.markingLayout, legacyNoseOutline: pose.legacyNoseOutline, outlineVersion,
     hideGlints: tracking ? [true, true] as const : legacyCustom?.fixedGlints,
     typingMode: mode, typingAnimation: animation, typingEffects: pose.typingEffects,
@@ -4530,7 +4781,8 @@ function peekPawCrop(source: CatLayer, guide: HTMLCanvasElement, x: number) {
   return canvas;
 }
 
-function drawCatEdge(ctx: CanvasRenderingContext2D, config: CatRenderConfig, frame: number, gaze: Gaze, edge: CatEdge, pose: CatPose) {
+function drawCatEdge(ctx: CanvasRenderingContext2D, appearance: CatConfig, frame: number, gaze: Gaze, edge: CatEdge, pose: CatPose) {
+  const config = catRenderConfig(appearance, pose.furPatternColors);
   const { width, height } = ctx.canvas;
   const bottom = edge === 'bottom';
   const left = edge === 'left';
@@ -4546,18 +4798,24 @@ function drawCatEdge(ctx: CanvasRenderingContext2D, config: CatRenderConfig, fra
     { part: 'rightPaw', frame: 9, x: 180, bottomX: 213, sideY: 238 },
   ] as const;
   const pawPose = { ...pose, typingMode: 'gentle', typingAnimation: currentTypingAnimation } as const;
+  const sidePawArt = !bottom && usesRestingTyping(pawPose) ? restingPawArt(appearance, pawPose) : undefined;
   for (const paw of paws) {
     const layers = frontCatLayers(config, true, paw.frame, pawPose);
-    if (!layers.arms || !layers.frontPaws) continue;
-    const arm = config.furPatches?.length
-      ? furPatchedMovingPaws(layers.arms, layers.frontPaws, config, catBodyInkGeometry(config, true, paw.frame, pawPose, layers), pawPose)
-      : layers.arms;
+    if (!layers.frontPaws) continue;
+    // With the seated typing pose, the paw geometry is still available, but
+    // the typing renderer gets its colors from the current seated artwork.
+    const source = layers.arms ?? (!bottom ? pawsFromRestingArt(layers.frontPaws, sidePawArt ?? layers.body) : undefined);
+    if (!source) continue;
+    const geometry = config.furPatches?.length || ink?.parts[paw.part]
+      ? catBodyInkGeometry(config, true, paw.frame, pawPose, layers.arms ? layers : { ...layers, arms: layers.frontPaws })
+      : undefined;
+    const arm = geometry && config.furPatches?.length
+      ? furPatchedMovingPaws(source, layers.frontPaws, config, geometry, pawPose) : source;
     let sprite = peekPawCrop(arm, layers.frontPaws, paw.x);
-    if (ink?.parts[paw.part]) {
+    if (geometry && ink?.parts[paw.part]) {
       const layer = makeLayer(peekPawWidth, peekPawHeight);
       layer.ctx.drawImage(sprite, 0, 0);
       layer.ctx.translate(-paw.x, -peekPawTop);
-      const geometry = catBodyInkGeometry(config, true, paw.frame, pawPose, layers);
       applyCatInk(layer.ctx, ink, ink.scope === 'photo-fur' ? photoMovingPawFur(geometry, layers.frontPaws, config) : geometry, [paw.part]);
       sprite = layer.canvas;
     }
@@ -4676,9 +4934,17 @@ function seatedListeningPixels(appearance: CatConfig, config: CatRenderConfig, p
   let backing: Uint32Array | undefined;
   if (useBacking) {
     const layer = prepare();
-    if (variant) {
+    // v48 used the selected render coat for historical backing. New recipes
+    // replay the same pigments as the seated cel, including color aliases.
+    const pigments = hasSharedCoatArt(pose.artVersion) ? variant?.pigments
+      : variant && config.coat !== 'native' ? config.coat : undefined;
+    if (variant?.art.eyesBacking) {
+      const tile = makeLayer(80);
+      tile.ctx.putImageData(new ImageData(new Uint8ClampedArray(variant.art.eyesBacking), 80, 80), 0, 0);
+      layer.drawImage(tile.canvas, 0, 0, CAT_SIZE, CAT_SIZE);
+    } else if (pigments) {
       const coarse = restingOutlinePixels(imageFor(path));
-      paintRecipeCoat(coarse, undefined, id, config.coat as RecipeCoat);
+      paintRecipeCoat(coarse, undefined, id, pigments, variant?.general);
       const tile = makeLayer(80);
       tile.ctx.putImageData(coarse, 0, 0);
       layer.drawImage(tile.canvas, 0, 0, CAT_SIZE, CAT_SIZE);
@@ -4692,9 +4958,12 @@ function seatedListeningPixels(appearance: CatConfig, config: CatRenderConfig, p
   const optionalEyeOverlay = faceConfig.accessory !== 'A00';
   let face: Uint32Array | undefined, closed: Uint32Array | undefined;
   if (!sameEye || optionalEyeOverlay) {
-    drawCatHead(prepare(), faceConfig, false, 0, noGaze, pose);
+    // Compare the eye states without the pose-specific lip and whisker
+    // overlays. They belong to the seated cel even near the lower eye rim.
+    const eyePose = { ...pose, omitMouth: true, faceEdges: false };
+    drawCatHead(prepare(), faceConfig, false, 0, noGaze, eyePose);
     face = read();
-    drawCatHead(prepare(), faceConfig, false, 0, noGaze, { ...pose, closeEyes: true });
+    drawCatHead(prepare(), faceConfig, false, 0, noGaze, { ...eyePose, closeEyes: true });
     closed = read();
   }
   let unpainted: Uint32Array | undefined;
@@ -4787,7 +5056,8 @@ function drawCatListening(ctx: CanvasRenderingContext2D, appearance: CatConfig, 
   if (!painted) {
     const layer = makeLayer(CAT_SIZE);
     const output = layer.ctx.createImageData(CAT_SIZE, CAT_SIZE);
-    warpListeningPixels(listeningBase, new Uint32Array(output.data.buffer), frame, pixel80, listeningEdits);
+    const standardSmile = config.mouth === 'CN08' && hasReviewedRestingSmile(artVersion) && (!custom || Boolean(custom.ink));
+    warpListeningPixels(listeningBase, new Uint32Array(output.data.buffer), frame, pixel80, listeningEdits, standardSmile);
     layer.ctx.putImageData(output, 0, 0);
     painted = {canvas: layer.canvas, fur: output.data};
     listeningFrames.set(frame, painted);
@@ -4998,6 +5268,12 @@ function approvedStockIdle(appearance: CatConfig, pose: CatPose) {
     ...Object.keys(config) as (keyof CatConfig)[], ...Object.keys(preset.config) as (keyof CatConfig)[],
   ]);
   keys.delete('name');
+  keys.delete('coatCoverage');
+  keys.delete('coatFaceCoverage');
+  keys.delete('coatBodyCoverage');
+  keys.delete('coatDetail');
+  keys.delete('coatBaseColor');
+  for (const field of markingFields) keys.delete(field);
   if (usesArtFeature(pose.artVersion, independentEarArtVersion)
     && standingEarSides.every(side => catEarOnSide(config, side) === catEarOnSide(preset.config, side))) {
     // The two pickers can explicitly set CE01 again when returning from a
@@ -5084,11 +5360,13 @@ const independentSeatedFeatures = new Set<keyof CatConfig>([
 type SeatedRecipeEdit = { x: number; y: number; color: string | undefined };
 const seatedRecipeEdits = new Map<string, readonly SeatedRecipeEdit[]>();
 
-function nativeSeatedRecipeEdits(id: string) {
-  const cached = seatedRecipeEdits.get(id);
+function nativeSeatedRecipeEdits(id: string, version?: CatArtVersion) {
+  const clean = hasLeftCalicoCleanup(id, version);
+  const key = clean ? id + '/' + version : id;
+  const cached = seatedRecipeEdits.get(key);
   if (cached) return cached;
   const mask = restingOutlinePixels(imageFor(catComponentRecipePath + id + '-native-edit-mask')).data;
-  const rgb = componentStockPixels(id);
+  const rgb = clean ? restingOutlinePixels(componentRecipeStock(id, version)).data : componentStockPixels(id);
   const edits: SeatedRecipeEdit[] = [];
   for (let i = 0; i < mask.length; i += 4) {
     if (mask[i + 3]) edits.push({
@@ -5096,7 +5374,7 @@ function nativeSeatedRecipeEdits(id: string) {
       color: rgb[i + 3] ? `rgb(${rgb[i]},${rgb[i + 1]},${rgb[i + 2]})` : undefined,
     });
   }
-  seatedRecipeEdits.set(id, edits);
+  seatedRecipeEdits.set(key, edits);
   return edits;
 }
 
@@ -5105,10 +5383,16 @@ function drawSeatedRecipeEdits(ctx: CanvasRenderingContext2D, appearance: CatCon
   if (pose.custom || !componentRecipeArt(pose.artVersion)) return false;
   const entry = approvedIdleByPalette.get(appearance.palette);
   if (!entry) return false;
-  const edits = nativeSeatedRecipeEdits(entry.id);
+  const edits = nativeSeatedRecipeEdits(entry.id, pose.artVersion);
   if (!edits.length) return false;
   const native = entry.config;
   const keys = new Set<keyof CatConfig>([...Object.keys(appearance), ...Object.keys(native)] as (keyof CatConfig)[]);
+  keys.delete('coatCoverage');
+  keys.delete('coatFaceCoverage');
+  keys.delete('coatBodyCoverage');
+  keys.delete('coatDetail');
+  keys.delete('coatBaseColor');
+  for (const field of markingFields) keys.delete(field);
   if ([...keys].some(key => !independentSeatedFeatures.has(key) && appearance[key] !== native[key])) return false;
 
   const blinkOrGaze = catHeadEye(config, false, frame) !== config.eye || Boolean(gaze.x || gaze.y);
@@ -5155,12 +5439,18 @@ type CoatedRecipeArt = {
   canvas: HTMLCanvasElement;
   roles: Uint8ClampedArray;
   mouthBacking?: Uint8ClampedArray;
+  eyesBacking?: Uint8ClampedArray;
   forehead?: Uint8ClampedArray;
   earSwatches?: readonly [readonly number[], readonly number[]];
+  paleCrown?: readonly ArrayLike<number>[];
 };
 type CoatedRecipe = {
   art: CoatedRecipeArt;
   baseline: CatConfig;
+  tintOnly: boolean;
+  adaptedDistribution: boolean;
+  pigments?: RecipeCoat;
+  general?: boolean;
 };
 const coatedRecipeArt = new Map<string, CoatedRecipeArt>();
 const coatOptionsWithOwnParts = new Set<keyof CatConfig>(['coat', 'tail', 'accessory', 'accessorySide', 'eyeAccessory', 'eyeAccessorySide', 'headphoneColor']);
@@ -5193,6 +5483,35 @@ function nearestEarSwatch(r: number, g: number, b: number, swatches: readonly nu
   return result;
 }
 
+export function editableCoatLayers(appearance: CatConfig, custom?: CatCustomization,
+  version = catArtVersionForCustomization(custom),
+) {
+  if (!hasSharedCoatArt(version) || !componentRecipeArt(version)
+    || custom && (!custom.ink || custom.ink.scope === 'photo-fur')) return;
+  return coatLayerOptions(appearance, hasBreedCoverage(version));
+}
+
+// Optional marking fields were introduced on this recipe generation.
+export function supportsLayeredMarkings(version?: CatArtVersion) {
+  return version !== undefined && catArtVersions.indexOf(version) >= catArtVersions.indexOf(breedCoverageArtVersion);
+}
+
+// Keep the art version of an older drawing while recording which selected
+// parts use the newer replacement rule the next time the drawing is edited.
+export function replacementMarkingFields(config: CatConfig, source?: CatCustomization['source']) {
+  if (!source || !supportsLayeredMarkings(source.artVersion)) return [];
+  return markingFields.filter(field => config[field] && supportsMarkingField(config, field)
+    && (source.replacementMarkings?.includes(field) || source.config[field] !== config[field]));
+}
+
+export function supportsCoatBaseColor(appearance: CatConfig, custom?: CatCustomization) {
+  return Boolean(editableCoatLayers(appearance, custom));
+}
+
+let sharedCoverageShapes: ReturnType<typeof coverageShapes> | undefined;
+const sharedCalicoBodyShapes = new Map<string, Uint8Array>();
+let sharedShortSocks: Uint8Array | undefined;
+
 function coatRecipeFor(appearance: CatConfig, pose: CatPose): CoatedRecipe | undefined {
   const config = withoutCatClothing(appearance);
   if (!hasCuratedCoatRecipes(pose.artVersion) || !componentRecipeArt(pose.artVersion)
@@ -5201,34 +5520,258 @@ function coatRecipeFor(appearance: CatConfig, pose: CatPose): CoatedRecipe | und
   if (!preset) return;
   const native = preset.config;
   const paintedCoat = catCoatCards[config.palette]?.slice(1).some(card => card.id === config.coat);
-  const swappedStock = config.coat === native.coat && hasIndependentCrown(config, pose.artVersion);
-  if (!paintedCoat && !swappedStock) return;
+  const useAllCoats = hasSharedCoatArt(pose.artVersion);
+  const recolored = config.coat !== native.coat && (paintedCoat || useAllCoats);
+  const general = recolored && !paintedCoat;
+  const inkCoat = config.coat === 'native' ? catRenderConfig(config).coat : config.coat;
+  const pigments = recolored && inkCoat !== 'native' ? inkCoat : undefined;
+  const swappedStock = config.coat === native.coat && (
+    hasIndependentCrown(config, pose.artVersion)
+    || (useAllCoats && (config.tail !== native.tail || config.headphoneColor !== native.headphoneColor)));
+  const options = editableCoatLayers(config, pose.custom, pose.artVersion);
+  const independentBody = hasIndependentCalicoBody(pose.artVersion);
+  const cleanCheek = pose.artVersion === calicoCleanCheekArtVersion || pose.artVersion === calicoNoBaseTailArtVersion || independentBody;
+  const roundPaleJaw = pose.artVersion === calicoRoundedJawArtVersion || cleanCheek;
+  const integratedCoat = hasIntegratedCoatArt(pose.artVersion);
+  const roundSharedJaw = integratedCoat || pose.artVersion === calicoSharedRoundedJawArtVersion;
+  const cleanPaleEar = pose.artVersion === calicoPaleEarArtVersion || roundPaleJaw;
+  const refineNeck = pose.artVersion === calicoNeckSeamsArtVersion || cleanPaleEar;
+  const naturalEdges = preset.id === 'CC12' && (pose.artVersion === naturalCalicoEdgesArtVersion || refineNeck);
+  const adaptsCalico = preset.id === 'calico' || preset.id === 'CC10';
+  const supportsDistribution = options !== undefined;
+  const distribution = adaptsCalico && supportsDistribution ? adaptedCalicoDistribution(preset.id, config) : undefined;
+  const baseColor = !adaptsCalico && supportsDistribution ? config.coatBaseColor : undefined;
+  const cowFace = options?.faceCoverage ? cowFaceMask(config) : undefined;
+  const appliesBreedCoverage = !!breedCoverage[config.palette] && !!options?.bodyCoverage
+    && ((!!config.coatFaceCoverage && !cowFace) || !!config.coatBodyCoverage
+      || !!baseColor && preset.id !== 'orange' && preset.id !== 'siamese');
+  const marks = options && supportsLayeredMarkings(pose.artVersion)
+    ? markingFields.filter(field => config[field] && supportsMarkingField(config, field)) : [];
+  // Older edit sources still reconstruct the image they were drawn on.
+  // Editing a marking on structured ink opts that region into the new rule.
+  const changed = replacementMarkingFields(config, pose.custom?.ink ? pose.custom.source : undefined);
+  const replacing = marks.filter(field => usesCoatRevision(pose.artVersion, markingReplacementArtVersion)
+    || pose.replacementMarkings?.includes(field) || changed.includes(field));
+  const shortSocks = usesCoatRevision(pose.artVersion, sharedShortSockArtVersion) && options?.bodyCoverage
+    ?.some(choice => choice.id === config.coatBodyCoverage)
+    && (config.coatBodyCoverage === 'body-socks' || config.coatBodyCoverage === 'body-bib-socks');
+  const replaceOrangeDetail = preset.id === 'orange' && replacing.includes('bodyMark');
+  const coatLayersConfig = replaceOrangeDetail ? { ...config, coatDetail: undefined } : config;
+  const layers = selectedCoatLayers(preset.id, coatLayersConfig,
+    hasSharedCoatArt(pose.artVersion) && options?.faceCoverage !== undefined, naturalEdges, refineNeck, cleanPaleEar, cleanCheek, independentBody);
+  const paleCrown = hasCalicoPaleCrown(pose.artVersion) && (preset.id === 'CC12'
+    ? layers.some(layer => layer.part === 'face' && layer.choice === 'face-mostly')
+    : distribution?.face === 'face-mostly');
+  // Keep the approved seated coat while replacing the individual eye pixels.
+  const closedEyes = config.eye === 'Y02' && usesSelectableClosedEyes(pose.artVersion);
+  if (!closedEyes && !recolored && !swappedStock && !layers.length && !baseColor && !distribution
+    && !appliesBreedCoverage && !cowFace && !marks.length) return;
   const keys = new Set<keyof CatConfig>([...Object.keys(config), ...Object.keys(native)] as (keyof CatConfig)[]);
+  keys.delete('coatCoverage');
+  keys.delete('coatFaceCoverage');
+  keys.delete('coatBodyCoverage');
+  keys.delete('coatDetail');
+  keys.delete('coatBaseColor');
+  for (const field of markingFields) keys.delete(field);
   if ([...keys].some(key => !independentSeatedFeatures.has(key) && !coatOptionsWithOwnParts.has(key)
     && config[key] !== native[key])) return;
   const id = preset.id as CatCoatRecipeId;
   const independent = usesArtFeature(pose.artVersion, independentEarArtVersion);
-  const key = id + '/' + config.coat + '/' + pose.artVersion;
+  const key = [id, config.coat, pose.artVersion, baseColor, distribution?.face, distribution?.body, distribution?.color,
+    appliesBreedCoverage || cowFace ? config.coatFaceCoverage : undefined,
+    appliesBreedCoverage ? config.coatBodyCoverage : undefined, ...layers.map(layer => layer.choice),
+    ...marks.map(field => `${field}:${config[field]}:${replacing.includes(field)}`)].join('/');
   let art = coatedRecipeArt.get(key);
   if (!art) {
     const { canvas, ctx } = makeLayer(80);
-    ctx.drawImage(componentRecipeStock(id, pose.artVersion), 0, 0, 80, 80);
+    ctx.drawImage(componentRecipeStock(id, pose.artVersion, false), 0, 0, 80, 80);
     const pixels = ctx.getImageData(0, 0, 80, 80);
+    const coverageStock = layers.some(layer => layer.part) || appliesBreedCoverage ? pixels.data.slice() : undefined;
+    // Coverage is applied after the native cheek cleanup. Use that same cel
+    // to find the breed's pale fur and pigment samples.
+    const distributionStock = distribution ? restingOutlinePixels(componentRecipeStock(id, pose.artVersion)).data : undefined;
+    const base = baseColor ? baseFurTint(id, baseColor, coverageStock ?? pixels.data.slice()) : undefined;
     const roles = restingOutlinePixels(imageFor(catComponentRecipePath + id + '-coat-roles')).data;
     const forehead = independent ? restingOutlinePixels(imageFor(catForeheadLockPath + id)).data : undefined;
-    if (paintedCoat) {
-      paintRecipeCoat(pixels, roles, id, config.coat as RecipeCoat);
-      ctx.putImageData(pixels, 0, 0);
+    if (pigments) {
+      const softenBlackCuff = id === 'black' && (integratedCoat || pose.artVersion === softPawCuffArtVersion);
+      const softenWhiteCuff = id === 'CC09' && usesCoatRevision(pose.artVersion, whiteForepawArtVersion);
+      const cuffStock = softenBlackCuff || softenWhiteCuff ? pixels.data.slice() : undefined;
+      paintRecipeCoat(pixels, roles, id, pigments, general);
+      if (cuffStock) {
+        if (softenBlackCuff) softenRecoloredBlackCuff(pixels, roles, cuffStock);
+        else softenRecoloredWhiteCuff(pixels, roles, cuffStock);
+      }
       const backing = restingOutlinePixels(imageFor(catComponentRecipePath + id + '-mouth-backing'));
-      paintRecipeCoat(backing, undefined, id, config.coat as RecipeCoat);
+      paintRecipeCoat(backing, undefined, id, pigments, general);
+      ctx.putImageData(pixels, 0, 0);
+      if (general && native.mouth === 'CN08') {
+        // Keep the shared shape, with the smile ink already used by this
+        // general coat. Place the blended stem over this recipe's own fur.
+        const look = catRenderConfig(config);
+        const leftOfSmile = (36 * 80 + 32) * 4;
+        ctx.fillStyle = coatSmileColor(look, pixels.data.subarray(leftOfSmile, leftOfSmile + 4), coatExpressionInk(look));
+        for (let y = 32; y <= 36; y++) for (let x = 31; x <= 43; x++) {
+          const offset = (y * 80 + x) * 4;
+          if (roles[offset + 1] !== coatPart.mouth) continue;
+          if (y < 34 && backing.data[offset + 3]) {
+            ctx.putImageData(backing, 0, 0, x, y, 1, 1);
+            ctx.globalAlpha = .78;
+          }
+          ctx.fillRect(x, y, 1, 1);
+          ctx.globalAlpha = 1;
+        }
+      }
+      if (general) {
+        const finished = ctx.getImageData(0, 0, 80, 80);
+        collapseNearFurSwatches(finished, roles, 29);
+        ctx.putImageData(finished, 0, 0);
+      }
       art = { canvas, roles, mouthBacking: backing.data, forehead };
     } else {
       art = { canvas, roles, forehead };
     }
-    if (forehead) art.earSwatches = recipeEarSwatches(pixels.data, roles, forehead);
+    const faceCoverage = layers.some(layer => layer.part === 'face');
+    let face;
+    let nativeBackings;
+    if (faceCoverage || distribution || cowFace) {
+      const eyes = restingOutlinePixels(imageFor(catComponentRecipePath + id + '-eyes-backing'));
+      const mouth = restingOutlinePixels(imageFor(catComponentRecipePath + id + '-mouth-backing'));
+      if (distribution) nativeBackings = { eyes: eyes.data.slice(), mouth: mouth.data.slice() };
+      if (pigments) {
+        paintRecipeCoat(eyes, undefined, id, pigments, general);
+        paintRecipeCoat(mouth, undefined, id, pigments, general);
+      }
+      face = { eyes: eyes.data, mouth: mouth.data };
+      art.eyesBacking = face.eyes;
+      art.mouthBacking = face.mouth;
+    }
+    const clean = hasLeftCalicoCleanup(id, pose.artVersion);
+    if (layers.length || base || clean || distribution || appliesBreedCoverage || cowFace || marks.length) {
+      const selected = ctx.getImageData(0, 0, 80, 80);
+      const beforeMarkings = replacing.length ? selected.data.slice() : undefined;
+      const crownPigments = paleCrown ? selected.data.slice() : undefined;
+      const breedPigments = appliesBreedCoverage ? selected.data.slice() : undefined;
+      const body = distribution?.body ?? config.coatBodyCoverage;
+      const faceChoice = distribution?.face ?? config.coatFaceCoverage;
+      const keepBlackJoin = id === 'black' && (body === 'body-mostly' || body === 'body-broad');
+      const joinsNeck = pose.artVersion === paleNeckArtVersion || pose.artVersion === combinedHeadDetailArtVersion;
+      const neck = joinsNeck && !keepBlackJoin
+        && faceChoice !== 'face-none' && faceChoice !== 'face-chin' && joinsPaleNeck(body) ? new Uint8Array(80 * 80) : undefined;
+      paintCoatLayers(selected, roles, layers, base, face, coverageStock, naturalEdges, roundPaleJaw, roundSharedJaw,
+        id === 'CC12' ? neck : undefined);
+      let sharedBody: Uint8Array | undefined;
+      if (breedPigments && coverageStock) {
+        sharedCoverageShapes ??= coverageShapes(restingOutlinePixels(componentRecipeStock('orange', breedCoverageArtVersion, false)).data);
+        const choice = config.coatBodyCoverage;
+        if (integratedCoat && isSharedCalicoBodyChoice(choice)) {
+          sharedBody = sharedCalicoBodyShapes.get(choice);
+          if (!sharedBody) {
+            sharedBody = sharedCalicoBodyShape(choice,
+              restingOutlinePixels(componentRecipeStock('CC12', breedCoverageArtVersion, false)).data,
+              restingOutlinePixels(componentRecipeStock('calico', breedCoverageArtVersion)).data,
+              restingOutlinePixels(imageFor(catComponentRecipePath + 'calico-coat-roles')).data);
+            sharedCalicoBodyShapes.set(choice, sharedBody);
+          }
+        }
+        applyBreedCoverage(selected, roles, coverageStock, breedPigments, sharedCoverageShapes, config, sharedBody, neck);
+      }
+      if (cowFace && face) {
+        const joinNeck = keepBlackJoin && usesCoatRevision(pose.artVersion, blackPaleNeckArtVersion);
+        paintCowFace(selected, roles, cowFace, config, face, base, joinNeck ? sharedBody : undefined, neck);
+      }
+      if (clean) {
+        const explicitFaceCells = new Set<number>();
+        for (const layer of layers) if (layer.part === 'face') {
+          for (const [start, length] of layer.runs) {
+            for (let cell = start; cell < start + length; cell++) explicitFaceCells.add(cell);
+          }
+        }
+        paintCalicoFur(selected, leftCalicoCleanup[id], explicitFaceCells);
+        if (hasCalicoSpeckCleanup(pose.artVersion)) {
+          const explicitCoatCells = new Set(explicitFaceCells);
+          for (const layer of layers) if (layer.part === 'body') {
+            for (const [start, length] of layer.runs) {
+              for (let cell = start; cell < start + length; cell++) explicitCoatCells.add(cell);
+            }
+          }
+          paintCalicoFur(selected, calicoSpeckCleanup[id], explicitCoatCells);
+          if (id === 'CC12' && (!independentBody && config.coatBodyCoverage === 'body-bib' || !naturalEdges && config.coatBodyCoverage === 'body-none')) {
+            paintCalicoFur(selected, calicoCoverageSpeckCleanup.shoulder, undefined, true);
+          }
+          if (id === 'CC12' && config.coatCoverage === 'high-white' && !layers.some(layer => layer.part === 'body')) {
+            paintCalicoFur(selected, calicoCoverageSpeckCleanup.highWhite);
+          }
+        }
+      }
+      if (distribution && distributionStock && face && nativeBackings) {
+        const template = restingOutlinePixels(componentRecipeStock('CC12', pose.artVersion, false)).data;
+        const shareFace = distribution.face === 'face-none';
+        const shareBody = distribution.body === 'body-none';
+        // Resolve the authored dilute-calico layers through their native
+        // recipe so the shared distribution includes the reviewed neck seam.
+        // Leave the widening to the calico's own chest selection below.
+        const reference = distribution.id === 'calico' && hasCalicoSharedNoBase(pose.artVersion)
+          && (shareFace || shareBody) ? coatRecipeFor({
+            ...approvedIdleByPalette.get('CC12')!.config,
+            coatFaceCoverage: shareFace ? 'face-none' : undefined,
+            coatBodyCoverage: shareBody ? 'body-none' : undefined,
+          }, { artVersion: roundSharedJaw ? breedCoverageArtVersion : pose.artVersion })?.art : undefined;
+        paintAdaptedCalicoDistribution(selected, roles, distributionStock, template, distribution, face, nativeBackings,
+          hasCalicoCoveredOutline(pose.artVersion), reference && {
+            fur: restingOutlinePixels(reference.canvas).data,
+            roles: reference.roles, eyes: reference.eyesBacking, mouth: reference.mouthBacking,
+            repairRightCheek: integratedCoat || pose.artVersion === calicoNoBaseCheekArtVersion,
+          }, roundSharedJaw, integratedCoat || pose.artVersion === calicoBibHindPawArtVersion, neck);
+      }
+      if (crownPigments && (id === 'CC12' || id === 'CC10' || id === 'calico')) {
+        // Replacement ears still use the original swatches for their line
+        // and lining. Only the outer fur takes the new pale palette.
+        if (forehead) art.earSwatches = recipeEarSwatches(selected.data, roles, forehead);
+        art.paleCrown = paintSharedPaleCrown(selected, roles, crownPigments, id, distribution?.color, base);
+      }
+      if (neck) joinPaleNeck(selected, roles, neck);
+      if (cowFace) {
+        if (id === 'british_blue' && (pose.artVersion === britishBluePaleJawArtVersion || pose.artVersion === combinedHeadDetailArtVersion)) repairBritishBluePaleJaw(selected, roles);
+        if (id === 'american_shorthair' && (pose.artVersion === americanPaleNeckArtVersion || pose.artVersion === combinedHeadDetailArtVersion)) {
+          repairAmericanShorthairPaleNeck(selected, roles, config.coatBodyCoverage);
+        }
+      }
+      if (shortSocks) {
+        sharedShortSocks ??= shortSockShape(
+          restingOutlinePixels(componentRecipeStock('ragdoll', breedCoverageArtVersion, false)).data,
+          restingOutlinePixels(imageFor(catComponentRecipePath + 'ragdoll-coat-roles')).data,
+        );
+        const withoutSocks: CatConfig = { ...config,
+          coatBodyCoverage: config.coatBodyCoverage === 'body-bib-socks' ? 'body-bib' : 'body-none' };
+        for (const field of markingFields) delete withoutSocks[field];
+        const bare = coatRecipeFor(withoutSocks, pose)?.art.canvas;
+        if (bare) paintShortSocks(selected, roles, restingOutlinePixels(bare).data, sharedShortSocks, config);
+      }
+      if (marks.length) {
+        // Ask the existing renderer which cells respond to changing only the
+        // pale-fur color. The unmarked recipe is shared across all four groups.
+        const probe: CatConfig = { ...config, coatBaseColor: config.coatBaseColor === 'mistBlue' ? 'dustyPink' : 'mistBlue' };
+        for (const field of markingFields) delete probe[field];
+        if (replaceOrangeDetail) delete probe.coatDetail;
+        const material = coatRecipeFor(probe, pose)?.art.canvas;
+        const paleProbe = material ? restingOutlinePixels(material).data : selected.data.slice();
+        const markingSurface = beforeMarkings ? selected.data.slice() : undefined;
+        const tailFur = replacing.includes('tailMark') ? markableTail(id) : undefined;
+        const inks = beforeMarkings
+          ? restoreMarkingBacking(selected, roles, beforeMarkings, paleProbe, id, replacing, tailFur) : undefined;
+        paintMarkingLayers(selected, roles, paleProbe, config, marks, readBodyPixels, markingSurface, tailFur, inks);
+      }
+      ctx.putImageData(selected, 0, 0);
+    }
+    if (forehead && !art.earSwatches) art.earSwatches = recipeEarSwatches(ctx.getImageData(0, 0, 80, 80).data, roles, forehead);
+    if (coatedRecipeArt.size >= 96) coatedRecipeArt.delete(coatedRecipeArt.keys().next().value!);
     coatedRecipeArt.set(key, art);
   }
-  return { art, baseline: { ...native, coat: config.coat } };
+  return {
+    art, baseline: { ...native, coat: config.coat }, pigments, general, adaptedDistribution: Boolean(distribution) || appliesBreedCoverage || Boolean(cowFace),
+    tintOnly: baseColor !== undefined && !appliesBreedCoverage && !cowFace && !recolored && !swappedStock && layers.length === 0 && !marks.length,
+  };
 }
 
 type RecipeDetails = ReturnType<typeof makeLayer> & { baseline: ImageData; key?: string };
@@ -5246,11 +5789,22 @@ function drawCoatedRecipe(ctx: CanvasRenderingContext2D, recipe: CoatedRecipe, c
   if (hasOptions || blink || gaze.x || gaze.y || ink) {
     const detailPose = { ...pose, custom: undefined, staticPaws: true, faceEdges: true };
     const layerFrame = blink ? 25 : 0;
-    const renderParts = (target: CanvasRenderingContext2D, selected: CatRenderConfig, f: number, look: Gaze) => {
+    const independentBody = hasIndependentCalicoBody(pose.artVersion);
+    const noBaseBody = appearance.coatBodyCoverage === 'body-none';
+    const separateTail = config.tail !== original.tail && (recipe.adaptedDistribution
+      || appearance.palette === 'CC12' && (independentBody ? !!appearance.coatBodyCoverage : pose.artVersion === calicoNoBaseTailArtVersion && noBaseBody));
+    const plainTailTip = !breedCoverage[appearance.palette] && noBaseBody
+      || appearance.palette === 'CC12' && appearance.coatBodyCoverage === 'body-bib';
+    // A tail change also changes the legacy body cel. Keep that cel out of
+    // the option diff so it cannot replace the recipe's chest and paws.
+    const faceConfig = separateTail ? { ...config, tail: original.tail } : config;
+    const renderParts = (target: CanvasRenderingContext2D, selected: CatRenderConfig, f: number, look: Gaze,
+      bareFace?: { omitEyes?: boolean; omitMouth?: boolean },
+    ) => {
       target.resetTransform();
       target.clearRect(0, 0, CAT_SIZE, CAT_SIZE);
       target.setTransform(2, 0, 0, 2, 0, -catHeadPlacement(false, f).y);
-      drawCatFront(target, selected, false, f, look, detailPose);
+      drawCatFront(target, selected, false, f, look, detailPose, false, [], undefined, bareFace);
       target.resetTransform();
     };
     // The reference comparison selects actual changes produced by the part
@@ -5265,13 +5819,31 @@ function drawCoatedRecipe(ctx: CanvasRenderingContext2D, recipe: CoatedRecipe, c
     const key = ink ? undefined : JSON.stringify([coatRecipeFeatures.map(k => config[k]), blink, gaze, pose.legacyConvexMouth]);
     if (!key || detail.key !== key) {
       const layer = detail.ctx;
-      renderParts(layer, config, layerFrame, gaze);
+      renderParts(layer, faceConfig, layerFrame, gaze);
       const selected = layer.getImageData(0, 0, CAT_SIZE, CAT_SIZE).data;
+      const swapEyes = art.eyesBacking && (config.eye !== original.eye || blink);
+      const swapMouth = art.eyesBacking && config.mouth !== original.mouth;
+      const without = (part: 'omitEyes' | 'omitMouth') => {
+        renderParts(layer, faceConfig, layerFrame, gaze, { [part]: true });
+        return layer.getImageData(0, 0, CAT_SIZE, CAT_SIZE).data;
+      };
+      const noEyes = swapEyes ? without('omitEyes') : undefined;
+      const noMouth = swapMouth ? without('omitMouth') : undefined;
+      const tailReplacement = separateTail ? (() => {
+        renderParts(layer, config, layerFrame, gaze);
+        return layer.getImageData(0, 0, CAT_SIZE, CAT_SIZE).data;
+      })() : undefined;
       layer.clearRect(0, 0, CAT_SIZE, CAT_SIZE);
       layer.drawImage(art.canvas, 0, 0, CAT_SIZE, CAT_SIZE);
       const result = layer.getImageData(0, 0, CAT_SIZE, CAT_SIZE);
       const replace = new Set<number>();
-      const earChanges = hasIndependentCrown(config, pose.artVersion) ? earEditsFor(config) : [];
+      const earChanges = hasIndependentCrown(config, pose.artVersion)
+        ? earEditsFor(config).map(edit => ({
+            ...edit,
+            guide: art.paleCrown && outlineGuidePixels(stockEar(
+              catEarOnSide(config, edit.side), hasRevisedEarsAndPaws(pose.artVersion),
+            )),
+          })) : [];
       if (!earChanges.length) {
         if (catEarOnSide(config, 'left') !== catEarOnSide(original, 'left')) replace.add(coatPart.leftEar);
         if (catEarOnSide(config, 'right') !== catEarOnSide(original, 'right')) replace.add(coatPart.rightEar);
@@ -5282,13 +5854,29 @@ function drawCoatedRecipe(ctx: CanvasRenderingContext2D, recipe: CoatedRecipe, c
       }
       if (config.nose !== original.nose) replace.add(coatPart.nose);
       if (config.mouth !== original.mouth) replace.add(coatPart.mouth);
-      if (config.tail !== original.tail) replace.add(coatPart.tail);
+      if (!separateTail && config.tail !== original.tail) replace.add(coatPart.tail);
+      const tailLayers = separateTail ? frontCatLayers(config, false, 0, detailPose) : undefined;
+      const tailMask = tailLayers && catBodyInkGeometry(config, false, 0, detailPose, tailLayers).tail?.mask;
+      const tailPixels = tailLayers && config.tail !== 'CT01'
+        ? layerPixels(selectedTail(selectedTailConfig(config), false, pose.typingLayout, tailLayers.outlineVersion,
+            tailLayers.tailArtVersion, tailLayers.liHuaTail, plainTailTip)).data
+        : tailLayers && layerPixels(tailLayers.body).data;
       const sameNose = config.nose === original.nose;
       const coloredNose = config.noseColor !== original.noseColor;
       for (let i = 0; i < selected.length; i += 4) {
         const x = Math.floor((i / 4 % CAT_SIZE) / 4), y = Math.floor(i / 4 / CAT_SIZE / 4);
         const coarse = (y * 80 + x) * 4;
         const part = art.roles[coarse + 1]!;
+        const onReplacementTail = tailMask?.[i / 4];
+        const tailSilhouetteChange = tailReplacement && tailReplacement[i + 3] !== selected[i + 3];
+        if (tailReplacement && (onReplacementTail || part === coatPart.tail || tailSilhouetteChange)) {
+          if (tailSilhouetteChange || part === coatPart.tail || pixelDiffers(detail.baseline.data, tailReplacement, i)) {
+            const source = onReplacementTail && tailReplacement[i + 3] && tailPixels?.[i + 3]
+              ? tailPixels : tailReplacement;
+            result.data.set(source.subarray(i, i + 4), i);
+          }
+          continue;
+        }
         if (earChanges.length && art.forehead?.[coarse + 3] && config.accessory === original.accessory) continue;
         // Sample the live ear once on the same 80×80 grid as the stock
         // recipe, then use that side's approved pigments for the new cel.
@@ -5301,6 +5889,13 @@ function drawCoatedRecipe(ctx: CanvasRenderingContext2D, recipe: CoatedRecipe, c
         if (swappedEar && art.earSwatches) {
           if (!selected[sample + 3]) {
             result.data.fill(0, i, i + 4);
+          } else if (swappedEar.guide && swappedEar.added[sample / 4] && !isOutline(swappedEar.guide, sample)
+            && !isEarLiningPixel(swappedEar.guide, sample)) {
+            // Use the replacement shape's own fold and lining. Its outer
+            // fur inherits the same pale shades as the upright ear.
+            const shade = swappedEar.guide[sample]! < 218 ? 1 : 0;
+            result.data.set(art.paleCrown![shade]!, i);
+            result.data[i + 3] = 255;
           } else if (config.earColor === original.earColor) {
             const palette = art.earSwatches[swappedEar.side === 'left' ? 0 : 1];
             const rgb = nearestEarSwatch(selected[sample]!, selected[sample + 1]!, selected[sample + 2]!, palette);
@@ -5308,6 +5903,11 @@ function drawCoatedRecipe(ctx: CanvasRenderingContext2D, recipe: CoatedRecipe, c
           } else {
             result.data.set(selected.subarray(sample, sample + 4), i);
           }
+        } else if (noEyes && art.eyesBacking?.[coarse + 3] && !pixelDiffers(noEyes, selected, i)) {
+          result.data.set(art.eyesBacking.subarray(coarse, coarse + 4), i);
+        } else if (noMouth && x >= 31 && x <= 43 && y >= 32 && y <= 37
+          && !pixelDiffers(noMouth, selected, i)) {
+          if (art.mouthBacking?.[coarse + 3]) result.data.set(art.mouthBacking.subarray(coarse, coarse + 4), i);
         } else if (pixelDiffers(detail.baseline.data, selected, i) || replace.has(part)) {
           result.data.set(selected.subarray(i, i + 4), i);
         }
@@ -5364,7 +5964,12 @@ function drawRestingCat(ctx: CanvasRenderingContext2D, appearance: CatConfig, co
   }
   const variant = coatRecipeFor(appearance, pose);
   if (variant) {
-    drawCoatedRecipe(ctx, variant, config, appearance, frame, gaze, pose);
+    // Stock expressions use their own layered comparison, even with tinted base fur.
+    if (variant.tintOnly && approvedStockIdle(appearance, pose)) {
+      drawApprovedIdle(ctx, variant.art.canvas, config, frame, gaze, pose);
+    } else {
+      drawCoatedRecipe(ctx, variant, config, appearance, frame, gaze, pose);
+    }
     return true;
   }
   const approved = approvedStockIdle(appearance, pose);
@@ -5373,6 +5978,10 @@ function drawRestingCat(ctx: CanvasRenderingContext2D, appearance: CatConfig, co
     drawCatFront(ctx, config, false, frame, gaze, pose);
   }
   return Boolean(approved);
+}
+
+function restingPawArt(appearance: CatConfig, pose: CatPose) {
+  return coatRecipeFor(appearance, pose)?.art.canvas ?? approvedStockIdle(appearance, pose);
 }
 
 const restingPawFrames = new WeakMap<CatLayer, WeakMap<HTMLCanvasElement, HTMLCanvasElement>>();
@@ -5499,7 +6108,7 @@ export function render(canvas: HTMLCanvasElement, config: PetConfig, action: Act
     const petLove = action === 'sit' && config.frame === 'CAT' ? catPetLovePose(catPose.petLoveFrame) : undefined;
     if (edge && config.frame === 'CAT') {
       ctx.resetTransform();
-      drawCatEdge(ctx, catRenderConfig(config, catPose.furPatternColors), pose, gaze, edge, catPose);
+      drawCatEdge(ctx, config, pose, gaze, edge, catPose);
     } else if (action === 'left' || action === 'right') {
       const left = makeLayer(size);
       left.ctx.scale(size / SIZE, size / SIZE);

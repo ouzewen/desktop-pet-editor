@@ -820,15 +820,12 @@ struct PixelEditorTools: View {
         return Button {
             model.chooseColor(entry.hex)
         } label: {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(Color(nsColor: PixelEditorPalette.color(entry.hex)))
-                .frame(width: 22, height: 22)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 2)
-                        .stroke(selected ? palette.accent : palette.border, lineWidth: selected ? 3 : 2)
-                )
+            WorkbenchColorChip(palette: palette, side: 20, selected: selected) {
+                Color(nsColor: PixelEditorPalette.color(entry.hex))
+            }
+            .padding(1)
         }
-        .buttonStyle(.plain)
+        .workbenchButton(palette: palette, selected: selected, card: true, quiet: true)
         .help("\(entry.name) \(entry.hexString)")
         .accessibilityLabel(entry.name)
         .accessibilityAddTraits(selected ? .isSelected : [])

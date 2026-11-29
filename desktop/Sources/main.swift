@@ -30,7 +30,7 @@ final class PetPanel: NSPanel {
 /// so AppKit walks up to this view as the drop destination.
 final class DropView: NSView {
     var onFilesDropped: (([URL]) -> Void)?
-    var onDragActiveChanged: ((Bool) -> Void)?
+    var onDragActiveChanged: ((NSView, Bool) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -46,7 +46,7 @@ final class DropView: NSView {
         let urls = TrashService.fileURLs(from: sender)
         DropLog.write("web enter urls=\(urls.count)")
         guard !urls.isEmpty else { return [] }
-        onDragActiveChanged?(true)
+        onDragActiveChanged?(self, true)
         return .copy
     }
 
@@ -57,7 +57,7 @@ final class DropView: NSView {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         DropLog.write("web exit")
-        onDragActiveChanged?(false)
+        onDragActiveChanged?(self, false)
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -69,7 +69,7 @@ final class DropView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = TrashService.fileURLs(from: sender)
         DropLog.write("web perform urls=\(urls.count)")
-        onDragActiveChanged?(false)
+        onDragActiveChanged?(self, false)
         guard !urls.isEmpty else { return false }
         onFilesDropped?(urls)
         return true
@@ -77,6 +77,10 @@ final class DropView: NSView {
 
     override func concludeDragOperation(_ sender: NSDraggingInfo?) {
         DropLog.write("web conclude")
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDragActiveChanged?(self, false)
     }
 }
 
@@ -117,7 +121,7 @@ final class PetView: WKWebView {
     // WKWebView is the hit view for the whole panel, so it has to be the drop
     // destination itself; a view underneath never sees the drag.
     var onFilesDropped: (([URL]) -> Void)?
-    var onDragActiveChanged: ((Bool) -> Void)?
+    var onDragActiveChanged: ((NSView, Bool) -> Void)?
 
     override init(frame: NSRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
@@ -133,7 +137,7 @@ final class PetView: WKWebView {
         let urls = TrashService.fileURLs(from: sender)
         DropLog.write("web enter urls=\(urls.count)")
         guard !urls.isEmpty else { return [] }
-        onDragActiveChanged?(true)
+        onDragActiveChanged?(self, true)
         return .copy
     }
 
@@ -144,7 +148,7 @@ final class PetView: WKWebView {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         DropLog.write("web exit")
-        onDragActiveChanged?(false)
+        onDragActiveChanged?(self, false)
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -156,7 +160,7 @@ final class PetView: WKWebView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = TrashService.fileURLs(from: sender)
         DropLog.write("web perform urls=\(urls.count)")
-        onDragActiveChanged?(false)
+        onDragActiveChanged?(self, false)
         guard !urls.isEmpty else { return false }
         onFilesDropped?(urls)
         return true
@@ -164,6 +168,10 @@ final class PetView: WKWebView {
 
     override func concludeDragOperation(_ sender: NSDraggingInfo?) {
         DropLog.write("web conclude")
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDragActiveChanged?(self, false)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -282,7 +290,9 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     private var catLetterMenuDay: String?
     private var workbenchWindow: NSWindow?
     private var previewReady = false
-    private var appliedConfig: [String: Any]?
+    private var appliedConfig: [String: Any]? {
+        didSet { workbenchState.appliedProfileNameWasSet = appliedConfig?["profileNameWasSet"] as? Bool }
+    }
     private var draftTemplate: [String: Any] = [:]
     private var appearancePreviewRevision = 0
     private struct CustomSelection {
@@ -354,6 +364,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     private var translationDismissMonitor: Any?
     private var translationTrustRequested = false
     private var dropView: DropView?
+    private var fileDropHoveringViews = Set<ObjectIdentifier>()
     private var dropChoiceWindow: ReminderPanel?
     private var dropChoiceURLs: [URL] = []
     private var singleDropURL: URL? { dropChoiceURLs.count == 1 ? dropChoiceURLs.first : nil }
@@ -389,6 +400,9 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     }
     private var isTest: Bool { CommandLine.arguments.contains("--self-test") || pixel80ReviewFolder != nil }
     private var appUpdates: AppUpdates?
+    private var updateHintWindow: PetPanel?
+    private var updateHintRetry: Timer?
+    private var updateHintHide: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?
@@ -396,16 +410,17 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         if !isTest, Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
             do {
                 let updates = AppUpdates { [weak self] version in
-                    self?.workbenchState.availableUpdateVersion = version
+                    self?.availableUpdateChanged(version)
                 }
                 updates.onSessionProgressChanged = { [weak self] inProgress in
                     self?.workbenchState.updateSessionInProgress = inProgress
                 }
-                try updates.start()
                 appUpdates = updates
+                try updates.start()
                 workbenchState.checkUpdate = { [weak updates] in updates?.checkForUpdatesFromWorkbench() }
                 workbenchState.installUpdate = { [weak updates] in updates?.installOfferedUpdate() }
             } catch {
+                appUpdates = nil
                 NSLog("Failed to start Sparkle: %@", error.localizedDescription)
             }
         }
@@ -424,13 +439,10 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         let container = DropView(frame: panel.contentRect(forFrameRect: panel.frame))
         container.autoresizingMask = [.width, .height]
         container.onFilesDropped = { [weak self] urls in self?.handleFileDrop(urls) }
-        container.onDragActiveChanged = { [weak self] active in
-            if active {
-                self?.showTrashToast("松手选择操作", tone: .hint, autoHide: nil)
-            } else {
-                self?.hideTrashToast()
-            }
+        let updateFileDrag: (NSView, Bool) -> Void = { [weak self] view, active in
+            self?.setFileDropHover(active, in: view)
         }
+        container.onDragActiveChanged = updateFileDrag
         web.frame = container.bounds
         web.autoresizingMask = [.width, .height]
         container.addSubview(web)
@@ -442,13 +454,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         panel.contentView = container
         dropView = container
         web.onFilesDropped = { [weak self] urls in self?.handleFileDrop(urls) }
-        web.onDragActiveChanged = { [weak self] active in
-            if active {
-                self?.showTrashToast("松手选择操作", tone: .hint, autoHide: nil)
-            } else {
-                self?.hideTrashToast()
-            }
-        }
+        web.onDragActiveChanged = updateFileDrag
         web.onMove = { [weak self] in self?.layoutReminder() }
         web.onDragStart = { [weak self] in self?.beginPetDrag(at: $0) }
         web.onDragEnd = { [weak self] in self?.finishPetDrag(at: $0) }
@@ -495,10 +501,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         }
 
         status.button?.title = ""
-        status.button?.image = makeStatusIcon()
         status.button?.imagePosition = .imageOnly
-        status.button?.toolTip = PetBrand.name
-        status.button?.setAccessibilityLabel(PetBrand.name)
+        updateStatusButton()
         status.menu = makeMenu()
         if CommandLine.arguments.contains("--self-test") {
             guard verifyMenuStructure() else {
@@ -592,6 +596,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             if let appliedConfig { configurePet(appliedConfig) }
             if let appliedCustom { applyCustomOverlay(appliedCustom.snapshot, in: web) }
             if let edge = edgePlacement?.edge { send("setEdge('\(edge.rawValue)')") }
+            syncFocusTyping()
             if !isTest { refreshPetVisibility() }
             runSelfTestIfReady()
         }
@@ -609,10 +614,19 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         workbenchState.renderCoatThumbnails = { [weak self] in
             await self?.renderCoatThumbnails() ?? [:]
         }
+        workbenchState.renderMarkingCards = { [weak self] region in
+            await self?.renderWorkbenchCards("markingCards", field: region.rawValue, as: MarkingCards.self)
+        }
+        workbenchState.renderCoatLayerCards = { [weak self] layer in
+            await self?.renderCoatLayerCards(layer) ?? []
+        }
         workbenchState.renderAccessoryThumbnails = { [weak self] in
             await self?.renderAccessoryThumbnails() ?? [:]
         }
-        workbenchState.changeCustomMode = { [weak self] mode in self?.changeCustomMode(mode) }
+        workbenchState.changeCustomMode = { [weak self] mode, done in
+            guard let self else { done(false); return }
+            self.changeCustomMode(mode, completion: done)
+        }
         workbenchState.chooseCatPhoto = { [weak self] slot in self?.chooseCatPhoto(slot: slot) }
         workbenchState.generateFromCatPhoto = { [weak self] in self?.generateFromCatPhoto() }
         workbenchState.saveCustomAppearance = { [weak self] name, done in
@@ -620,6 +634,10 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             self.saveCustomAppearance(name, completion: done)
         }
         workbenchState.exportAppearance = { [weak self] in self?.exportAppearancePNG() }
+        workbenchState.captureAppearance = { [weak self] complete in
+            guard let self else { complete(nil); return }
+            self.captureAppearancePNG(complete)
+        }
         workbenchState.chooseCustom = { [weak self] preset in self?.previewCustomPreset(preset) }
         workbenchState.clearCustom = { [weak self] in self?.clearCustomPreview() }
         workbenchState.deleteCustom = { [weak self] preset in self?.confirmDeleteCustom(preset) }
@@ -794,6 +812,31 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     }
 
     @MainActor
+    private func renderCoatLayerCards(_ layer: CoatLayer) async -> [CoatLayerCard] {
+        await renderWorkbenchCards("coatLayerCards", field: layer.rawValue, as: [CoatLayerCard].self) ?? []
+    }
+
+    @MainActor
+    private func renderWorkbenchCards<Value: Decodable>(_ function: String, field: String, as type: Value.Type) async -> Value? {
+        guard previewReady, !draftTemplate.isEmpty else { return nil }
+        var config = draftConfig()
+        config["name"] = "预览"
+        do {
+            let value: Any = try await withCheckedThrowingContinuation { continuation in
+                preview.callAsyncJavaScript(
+                    "return JSON.stringify(await window.pet[renderCards](config, field))",
+                    arguments: ["renderCards": function, "config": config, "field": field], in: nil, in: .page
+                ) { continuation.resume(with: $0) }
+            }
+            guard let json = value as? String else { return nil }
+            return try JSONDecoder().decode(type, from: Data(json.utf8))
+        } catch {
+            NSLog("Could not load workbench cards for %@: %@", field, error.localizedDescription)
+            return nil
+        }
+    }
+
+    @MainActor
     private func renderAccessoryThumbnails() async -> [String: NSImage] {
         guard previewReady else { return [:] }
         do {
@@ -878,7 +921,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
                     checkAction('zip', 2040, 28, 13);
                     checkAction('convert', 2490, 28, 15);
                     const saved = window.pet.checkPixel80PreviewFrame(2500);
-                    if (saved.source?.artVersion !== 'pixel80-v48' || saved.source?.action !== 'sit') {
+                    if (saved.source?.artVersion !== 'pixel80-v49' || saved.source?.action !== 'sit') {
                         throw Error('80×80 自定义存档缺少原稿版本');
                     }
                     return JSON.stringify(await window.pet.checkPixel80Review());
@@ -1308,7 +1351,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
 
     private func verifyPixelEditor(snapshot: PixelEditSnapshot) -> Bool {
         let reference = snapshot.source.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let modernArt = (reference?["artVersion"] as? String).map { ["pixel80", "pixel80-v2", "pixel80-v3", "pixel80-v4", "pixel80-v5", "pixel80-v6", "pixel80-v7", "pixel80-v8", "pixel80-v9", "pixel80-v10", "pixel80-v11", "pixel80-v12", "pixel80-v13", "pixel80-v14", "pixel80-v15", "pixel80-v16", "pixel80-v17", "pixel80-v18", "pixel80-v19", "pixel80-v20", "pixel80-v21", "pixel80-v22", "pixel80-v23", "pixel80-v24", "pixel80-v25", "pixel80-v26", "pixel80-v27", "pixel80-v29", "pixel80-v30", "pixel80-v31", "pixel80-v32", "pixel80-v33", "pixel80-v34", "pixel80-v35", "pixel80-v36", "pixel80-v37", "pixel80-v38", "pixel80-v39", "pixel80-v40", "pixel80-v41", "pixel80-v42", "pixel80-v43", "pixel80-v44", "pixel80-v45", "pixel80-v46", "pixel80-v47", "pixel80-v48"].contains($0) } ?? false
+        let modernArt = (reference?["artVersion"] as? String).map { ["pixel80", "pixel80-v2", "pixel80-v3", "pixel80-v4", "pixel80-v5", "pixel80-v6", "pixel80-v7", "pixel80-v8", "pixel80-v9", "pixel80-v10", "pixel80-v11", "pixel80-v12", "pixel80-v13", "pixel80-v14", "pixel80-v15", "pixel80-v16", "pixel80-v17", "pixel80-v18", "pixel80-v19", "pixel80-v20", "pixel80-v21", "pixel80-v22", "pixel80-v23", "pixel80-v24", "pixel80-v25", "pixel80-v26", "pixel80-v27", "pixel80-v29", "pixel80-v30", "pixel80-v31", "pixel80-v32", "pixel80-v33", "pixel80-v34", "pixel80-v35", "pixel80-v36", "pixel80-v37", "pixel80-v38", "pixel80-v39", "pixel80-v40", "pixel80-v41", "pixel80-v42", "pixel80-v43", "pixel80-v44", "pixel80-v45", "pixel80-v46", "pixel80-v47", "pixel80-v48", "pixel80-v49"].contains($0) } ?? false
         let side = modernArt ? PixelEditorModel.artSide : PixelEditorModel.legacySide
         guard let model = PixelEditorModel(previewPNG: snapshot.png), model.side == side,
               let firstPainted = model.cells.firstIndex(where: { $0 != 0 }),
@@ -2158,7 +2201,13 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
 
     // MARK: Focus session
 
+    private func syncFocusTyping() {
+        send("setFocusTyping(\(focus.phase == .focusing && !focus.paused))")
+    }
+
     private func focusSessionChanged() {
+        syncFocusTyping()
+        if focus.isActive || focus.showsCard { hideUpdateHint() }
         catLetter.tick()
         if let edit = focusRemainingEdit,
            focus.phase != .focusing || !focus.showsCard || edit.session != focus.sessionID {
@@ -2237,7 +2286,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
 
     /// A paw for the menu bar, drawn as a template image so macOS tints it for
     /// light and dark menu bars.
-    private func makeStatusIcon() -> NSImage {
+    private func makeStatusIcon(hasUpdate: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size)
         image.lockFocus()
@@ -2254,9 +2303,22 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
                 x: x - radius, y: y - radius, width: radius * 2, height: radius * 2
             )).fill()
         }
+        if hasUpdate {
+            NSBezierPath(ovalIn: NSRect(x: 14.1, y: 14, width: 3.4, height: 3.4)).fill()
+        }
         image.unlockFocus()
         image.isTemplate = true
         return image
+    }
+
+    private func updateStatusButton() {
+        let version = workbenchState.availableUpdateVersion
+        var label = PetBrand.name
+        if !meetingRecordingDot.isHidden { label += " · 会议录音中" }
+        if let version { label += " · 发现新版 \(version)" }
+        status.button?.image = makeStatusIcon(hasUpdate: version != nil)
+        status.button?.toolTip = label
+        status.button?.setAccessibilityLabel(label)
     }
 
     // MARK: Photo appearance
@@ -2349,47 +2411,55 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         workbenchState.editingCustom = false
     }
 
-    /// Saves the current workbench preview at its artwork resolution.
-    private func exportAppearancePNG() {
-        guard previewReady, workbenchState.canExportAppearance,
-              let window = workbenchWindow, window.isVisible, window.attachedSheet == nil else { return }
-        let name = workbenchState.appearance["name", default: ""]
-        let fallbackName = workbenchState.catalog?.presets.first { $0.id == workbenchState.preset }?.name ?? "桌宠"
+    /// Captures the live preview for sharing or the staged editor canvas for PNG export.
+    private func captureAppearancePNG(catBodyOnly: Bool = false, _ completion: @escaping (Data?) -> Void) {
+        guard previewReady, workbenchState.canExportAppearance else { completion(nil); return }
         let mode = workbenchState.customMode
         workbenchState.exportingAppearance = true
-        stageBrush(nextMode: mode == .brush ? nil : mode) { [weak self, weak window] staged in
-            guard let self else { return }
+        stageBrush(nextMode: mode == .brush ? nil : mode) { [weak self] staged in
+            guard let self else { completion(nil); return }
             guard staged else {
                 self.workbenchState.exportingAppearance = false
+                completion(nil)
                 return
             }
-            self.preview.callAsyncJavaScript("return await window.pet.exportPreviewPNG();",
-                                            arguments: [:], in: nil, in: .page) { [weak self, weak window] result in
-                guard let self else { return }
-                guard let window, window.isVisible, window.attachedSheet == nil else {
-                    self.workbenchState.exportingAppearance = false
-                    return
-                }
+            self.preview.callAsyncJavaScript(
+                "return await window.pet.exportPreviewPNG(catBodyOnly);",
+                arguments: ["catBodyOnly": catBodyOnly], in: nil, in: .page
+            ) { [weak self] result in
+                self?.workbenchState.exportingAppearance = false
                 let prefix = "data:image/png;base64,"
                 guard case .success(let value) = result, let dataURL = value as? String,
-                      dataURL.hasPrefix(prefix), let data = Data(base64Encoded: String(dataURL.dropFirst(prefix.count))) else {
-                    self.workbenchState.exportingAppearance = false
-                    self.workbenchState.message = "导出失败：无法读取预览"
-                    return
-                }
-                let panel = NSSavePanel()
-                panel.allowedContentTypes = [.png]
-                panel.nameFieldStringValue = (name.isEmpty ? fallbackName : name) + ".png"
-                panel.beginSheetModal(for: window) { [weak self] response in
-                    guard let self else { return }
-                    defer { self.workbenchState.exportingAppearance = false }
-                    guard response == .OK, let url = panel.url else { return }
-                    do {
-                        try data.write(to: url, options: .atomic)
-                        self.workbenchState.message = "已导出 PNG"
-                    } catch {
-                        self.workbenchState.message = "导出失败：无法写入文件"
-                    }
+                      dataURL.hasPrefix(prefix) else { completion(nil); return }
+                completion(Data(base64Encoded: String(dataURL.dropFirst(prefix.count))))
+            }
+        }
+    }
+
+    /// Saves the raw sprite from the custom appearance tools.
+    private func exportAppearancePNG() {
+        guard let window = workbenchWindow, window.isVisible, window.attachedSheet == nil else { return }
+        let name = workbenchState.appearance["name", default: ""]
+        let fallbackName = workbenchState.catalog?.presets.first { $0.id == workbenchState.preset }?.name ?? "桌宠"
+        captureAppearancePNG(catBodyOnly: true) { [weak self, weak window] data in
+            guard let self, let window, window.isVisible, window.attachedSheet == nil else { return }
+            guard let data else {
+                self.workbenchState.message = "导出失败：无法读取预览"
+                return
+            }
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.png]
+            panel.nameFieldStringValue = (name.isEmpty ? fallbackName : name) + ".png"
+            self.workbenchState.exportingAppearance = true
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard let self else { return }
+                defer { self.workbenchState.exportingAppearance = false }
+                guard response == .OK, let url = panel.url else { return }
+                do {
+                    try data.write(to: url, options: .atomic)
+                    self.workbenchState.message = "已导出 PNG"
+                } catch {
+                    self.workbenchState.message = "导出失败：无法写入文件"
                 }
             }
         }
@@ -2464,25 +2534,31 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         }
     }
 
-    private func changeCustomMode(_ mode: CustomAppearanceMode?) {
+    private func changeCustomMode(_ mode: CustomAppearanceMode?, completion: @escaping (Bool) -> Void) {
         guard previewReady, !draftTemplate.isEmpty, !workbenchState.editingCustom,
-              !workbenchState.loadingCustom, !workbenchState.applying,
-              mode != workbenchState.customMode else { return }
+              !workbenchState.loadingCustom, !workbenchState.applying else {
+            completion(false)
+            return
+        }
+        guard mode != workbenchState.customMode else { completion(true); return }
         guard mode == .brush else {
-            stageBrush(nextMode: mode) { _ in }
+            stageBrush(nextMode: mode, completion: completion)
             return
         }
         workbenchState.editingCustom = true
         capturePixelPreview(forEditor: true) { [weak self] snapshot, fur in
-            guard let self else { return }
+            guard let self else { completion(false); return }
             self.workbenchState.editingCustom = false
+            let readError = "无法读取左侧预览，请重试"
             guard let snapshot, let model = self.makePixelEditor(snapshot: snapshot, fur: fur) else {
-                self.workbenchState.message = "无法读取左侧预览，请重试"
+                self.workbenchState.message = readError
+                completion(false)
                 return
             }
             self.workbenchState.pixelEditor = model
             self.workbenchState.customMode = .brush
-            self.workbenchState.message = ""
+            if self.workbenchState.message == readError { self.workbenchState.message = "" }
+            completion(true)
         }
     }
 
@@ -2491,6 +2567,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             completion(false)
             return
         }
+        let mergeError = "无法合成画笔笔迹，请重试"
+        if workbenchState.message == mergeError { workbenchState.message = "" }
         guard let editor = workbenchState.pixelEditor, editor.hasChanges else {
             finishBrushEditing(nextMode)
             completion(true)
@@ -2501,7 +2579,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             guard let self else { completion(false); return }
             guard let snapshot else {
                 self.workbenchState.editingCustom = false
-                self.workbenchState.message = "无法合成画笔笔迹，请重试"
+                self.workbenchState.message = mergeError
                 completion(false)
                 return
             }
@@ -2509,7 +2587,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
                 self.workbenchState.editingCustom = false
                 guard let source = resolved?["source"] as? String else {
                     self.applyCustomOverlay(self.pendingBrush ?? self.previewCustom?.snapshot, in: self.preview)
-                    self.workbenchState.message = "无法合成画笔笔迹，请重试"
+                    self.workbenchState.message = mergeError
                     completion(false)
                     return
                 }
@@ -2616,11 +2694,25 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if workbenchState.customSelected == preset.id, workbenchState.pixelEditor != nil {
+            stageBrush(nextMode: nil) { [weak self] staged in
+                if staged { self?.deleteCustomPreset(preset) }
+            }
+        } else {
+            deleteCustomPreset(preset)
+        }
+    }
+
+    private func deleteCustomPreset(_ preset: CustomPresetInfo) {
         guard PixelPresetStore.delete(preset) else {
             workbenchState.message = "删除自定义形象失败"
             return
         }
         savedCustomAppearances.removeValue(forKey: preset.id)
+        if workbenchState.customSelected == preset.id, pendingBrush != nil {
+            previewCustom = nil
+            workbenchState.customSelected = nil
+        }
         if UserDefaults.standard.string(forKey: "customSpriteName") == preset.id {
             storeAppliedCustom(nil)
             if ready { applyCustomOverlay(nil, in: web) }
@@ -2776,7 +2868,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
 
     /// Visible only while the pointer is on the pet (or on the bar itself).
     private func quickBarTick(at point: NSPoint) {
-        guard workbenchState.petIsVisible, !web.isDragging else {
+        guard workbenchState.petIsVisible, !web.isDragging,
+              fileDropHoveringViews.isEmpty, dropChoiceWindow?.isVisible != true else {
             hideQuickBar()
             return
         }
@@ -2859,7 +2952,32 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
 
     // MARK: Trash
 
+    private func setFileDropHover(_ active: Bool, in view: NSView) {
+        // AppKit can move a drag between the web view and its registered parent.
+        let wasHovering = !fileDropHoveringViews.isEmpty
+        let destination = ObjectIdentifier(view)
+        if active {
+            guard workbenchState.petIsVisible && !presentationSuppressesPet else { return }
+            fileDropHoveringViews.insert(destination)
+        } else {
+            fileDropHoveringViews.remove(destination)
+        }
+        let isHovering = !fileDropHoveringViews.isEmpty
+        guard wasHovering != isHovering else { return }
+        lastPresentationSample = nil
+        if isHovering {
+            hideQuickBar()
+            showTrashToast("松手选择操作", tone: .hint, autoHide: nil)
+        } else {
+            hideTrashToast()
+        }
+    }
+
     private func handleFileDrop(_ urls: [URL]) {
+        if !fileDropHoveringViews.isEmpty {
+            fileDropHoveringViews.removeAll()
+            hideTrashToast()
+        }
         guard !presentationSuppressesPet else { return }
         let selection = TrashService.selectedItems(urls)
         guard !selection.isEmpty else { return }
@@ -2983,14 +3101,15 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     }
 
     private func presentDropPanel<Content: View>(host: NSHostingView<Content>, fallback: NSSize) {
+        hideUpdateHint()
         fitCardHost(host, fallback: fallback)
         let panel = dropChoiceWindow ?? makeReminderPanel()
         panel.ignoresMouseEvents = false
         panel.setContentSize(host.frame.size)
         panel.contentView = host
         dropChoiceWindow = panel
-        panel.orderFrontRegardless()
         layoutDropChoice()
+        panel.orderFrontRegardless()
         installDropChoiceMonitor()
     }
 
@@ -3039,6 +3158,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
 
     private func showTrashToast(_ text: String, tone: PetStatusToast.Tone, autoHide: TimeInterval?) {
         guard !presentationSuppressesPet else { return }
+        hideUpdateHint()
         let host = ReminderHostingView(rootView: PetStatusToast(text: text, tone: tone))
         fitCardHost(host, fallback: NSSize(width: 220, height: 30))
         let panel = trashToastWindow ?? makeReminderPanel()
@@ -3046,8 +3166,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         panel.setContentSize(host.frame.size)
         panel.contentView = host
         trashToastWindow = panel
-        panel.orderFrontRegardless()
         layoutTrashToast()
+        panel.orderFrontRegardless()
         trashToastHide?.cancel()
         trashToastHide = nil
         if let autoHide {
@@ -3396,9 +3516,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     private func meetingStateChanged(recording: Bool) {
         meetingRecordingDot.isHidden = !recording
         catLetter.tick()
-        let label = recording ? "\(PetBrand.name) · 会议录音中" : PetBrand.name
-        status.button?.toolTip = label
-        status.button?.setAccessibilityLabel(label)
+        updateStatusButton()
         status.menu = makeMenu()
     }
 
@@ -3947,15 +4065,24 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         presetRequest += 1
         workbenchState.choosingBreed = true
         let request = presetRequest
-        preview.callAsyncJavaScript("return window.pet.preset(id)", arguments: ["id": id], in: nil, in: .page) { [weak self] result in
+        preview.callAsyncJavaScript(
+            """
+            const config = window.pet.preset(id);
+            return {config, coatEditorMode: window.pet.coatEditorMode(config)};
+            """, arguments: ["id": id], in: nil, in: .page
+        ) { [weak self] result in
             guard let self, request == self.presetRequest else { completion?(false); return }
             self.workbenchState.choosingBreed = false
             guard case .success(let value) = result,
-                  let config = value as? [String: Any] else { completion?(false); return }
+                  let selection = value as? [String: Any],
+                  let config = selection["config"] as? [String: Any],
+                  let mode = (selection["coatEditorMode"] as? String).flatMap(CoatEditorMode.init(rawValue:))
+            else { completion?(false); return }
             // Selecting a breed starts from all of its appearance defaults.
             // Profile fields and independent custom paint are handled separately.
             self.workbenchState.hasPhotoResult = (self.pendingBrush ?? self.previewCustom?.snapshot)?.isPhotoFur == true
             if !self.workbenchState.hasPhotoResult { self.workbenchState.photoStatus = "" }
+            self.workbenchState.coatEditorMode = mode
             self.workbenchState.preset = id
             self.setDraft(config)
             completion?(true)
@@ -3968,12 +4095,12 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         draftTemplate = config
         workbenchState.update(config)
         // A breed change must not touch the pet's name.
-        if let previousName, !previousName.isEmpty {
+        if let previousName {
             workbenchState.appearance["name"] = previousName
         }
         if workbenchState.nameDirty {
             workbenchState.nameText = previousDraft
-        } else if let previousName, !previousName.isEmpty {
+        } else if let previousName {
             workbenchState.nameText = previousName
         }
         refreshPreview()
@@ -3983,6 +4110,16 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         var draft = draftTemplate
         for (field, value) in workbenchState.appearance {
             draft[field] = value
+        }
+        let optionalCoatFields = CoatLayer.allCases.map(\.rawValue) + [CoatLayer.baseColorField]
+            + MarkingRegion.allCases.map(\.rawValue)
+        for field in optionalCoatFields where workbenchState.appearance[field] == nil {
+            draft.removeValue(forKey: field)
+        }
+        // The renderer requires a nonempty name even when the profile is unnamed.
+        if let name = draft["name"] as? String, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let storedName = workbenchState.committedNameEdit ? nil : appliedConfig?["name"] as? String
+            draft["name"] = storedName ?? PetProfileName.unnamed
         }
         if draft["frame"] as? String == "CAT" {
             draft["furPatches"] = workbenchState.furPatches.map(\.config)
@@ -4018,16 +4155,19 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             const draft = window.pet.normalize(config);
             const baseline = window.pet.normalize(applied);
             window.pet.preview({...config, name: "预览"}, action, freeze);
-            return [draft, baseline];
+            return {draft, baseline, coatEditorMode: window.pet.coatEditorMode(draft)};
             """,
             arguments: ["config": draftConfig(), "applied": appliedConfig, "action": workbenchState.action,
                         "freeze": workbenchState.selectedFurPatchID != nil], in: nil, in: .page
         ) { [weak self] result in
             guard let self, revision == self.appearancePreviewRevision else { return }
             self.workbenchState.renderingPreview = false
-            guard case .success(let value) = result, let configs = value as? [[String: Any]],
-                  configs.count == 2 else { return }
-            let changed = !NSDictionary(dictionary: configs[0]).isEqual(to: configs[1])
+            guard case .success(let value) = result, let previewState = value as? [String: Any],
+                  let draft = previewState["draft"] as? [String: Any],
+                  let baseline = previewState["baseline"] as? [String: Any],
+                  let mode = (previewState["coatEditorMode"] as? String).flatMap(CoatEditorMode.init(rawValue:)) else { return }
+            if self.workbenchState.coatEditorMode != mode { self.workbenchState.coatEditorMode = mode }
+            let changed = !NSDictionary(dictionary: draft).isEqual(to: baseline)
             self.workbenchState.updateUnappliedAppearance(changed || overlayChanged || self.workbenchState.committedNameEdit)
         }
     }
@@ -4037,6 +4177,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         else { completion(false); return }
         var draft = draftConfig()
         let committedNameEdit = workbenchState.committedNameEdit
+        let profileName = workbenchState.appearance["name"]
         draft["breed"] = workbenchState.preset
         let hasDraftBrush = pendingBrush != nil
         let selection = draftCustomSelection
@@ -4094,8 +4235,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
                 }
                 config["breed"] = draft["breed"]
                 if committedNameEdit {
-                    config["profileNameWasSet"] = true
-                    if self.workbenchState.appearance["name"] == draft["name"] as? String {
+                    config["profileNameWasSet"] = profileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    if self.workbenchState.appearance["name"] == profileName {
                         self.workbenchState.committedNameEdit = false
                     }
                 } else {
@@ -4493,13 +4634,15 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         return displays.contains { $0.visible.contains(center) }
     }
 
+    private var statusButtonScreenFrame: NSRect? {
+        guard let button = status.button, let window = button.window, window.isVisible, !button.isHidden else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
     private func showPetHiddenHintIfNeeded() {
         let prefs = UserDefaults.standard
         guard !prefs.bool(forKey: Self.petHiddenHintKey) else { return }
-        let pawFrame = status.button.flatMap { button -> NSRect? in
-            guard let window = button.window, window.isVisible, !button.isHidden else { return nil }
-            return window.convertToScreen(button.convert(button.bounds, to: nil))
-        }
+        let pawFrame = statusButtonScreenFrame
         let pawScreen = pawFrame.flatMap { anchor in NSScreen.screens.first { $0.frame.intersects(anchor) } }
         guard let screen = pawScreen ?? NSScreen.main else { return }
 
@@ -4528,6 +4671,117 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak hint] in hint?.orderOut(nil) }
     }
 
+    // MARK: Update hint
+
+    private func availableUpdateChanged(_ version: String?) {
+        workbenchState.availableUpdateVersion = version
+        updateStatusButton()
+        status.menu = makeMenu()
+        hideUpdateHint()
+        scheduleUpdateHint()
+    }
+
+    private func scheduleUpdateHint() {
+        updateHintRetry?.invalidate()
+        updateHintRetry = nil
+        guard appUpdates?.pendingReminder != nil else { return }
+        // Default run-loop mode also gives AppKit menus priority while tracking.
+        updateHintRetry = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+            self?.presentUpdateHint()
+        }
+    }
+
+    private var mayShowUpdateHint: Bool {
+        let presentation = NSApp.currentSystemPresentationOptions
+        guard NSApp.isProtectedDataAvailable, NSApp.modalWindow == nil, workbenchWindow?.attachedSheet == nil,
+              !presentationSuppressesPet, !presentation.contains(.fullScreen), !presentation.contains(.hideMenuBar),
+              !focus.isActive, !web.isDragging, fileDropHoveringViews.isEmpty, !workbenchState.updateSessionInProgress else {
+            return false
+        }
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        guard session?[kCGSessionOnConsoleKey as String] as? Bool == true,
+              session?[kCGSessionLoginDoneKey as String] as? Bool == true else { return false }
+        let otherPanels: [NSWindow?] = [
+            reminderInputWindow, focusWindow, focusMinutesWindow, dropChoiceWindow, trashToastWindow,
+            petHiddenHintWindow, quickBarWindow, clipboardWindow, translationWindow, translateButtonWindow,
+            weatherWindow, weatherCityWindow, catLetterCard,
+        ]
+        return !otherPanels.contains { $0?.isVisible == true }
+    }
+
+    private func presentUpdateHint() {
+        updateHintRetry = nil
+        guard let updates = appUpdates, let update = updates.pendingReminder else { return }
+        guard mayShowUpdateHint else { scheduleUpdateHint(); return }
+
+        let host = NSHostingView(rootView: PetStatusToast(
+            text: "发现新版 \(update.displayVersion) · 从爪印菜单查看", tone: .update
+        ))
+        fitCardHost(host, fallback: NSSize(width: 224, height: 30))
+        guard let origin = updateHintOrigin(size: host.frame.size) else { scheduleUpdateHint(); return }
+        let hint = PetPanel(contentRect: NSRect(origin: origin, size: host.frame.size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        hint.isOpaque = false
+        hint.backgroundColor = .clear
+        hint.hasShadow = false
+        hint.level = .floating
+        hint.collectionBehavior = [.canJoinAllSpaces]
+        hint.ignoresMouseEvents = true
+        hint.isExcludedFromWindowsMenu = true
+        hint.contentView = host
+        hint.orderFrontRegardless()
+        guard hint.isVisible else { scheduleUpdateHint(); return }
+
+        updateHintWindow = hint
+        updates.markReminderShown(update.build)
+        let hide = DispatchWorkItem { [weak self] in self?.hideUpdateHint() }
+        updateHintHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: hide)
+    }
+
+    private func updateHintOrigin(size: NSSize) -> NSPoint? {
+        let visiblePanels = [reminderWindow, catLetterEnvelope].compactMap { card -> NSRect? in
+            guard let card, card.isVisible else { return nil }
+            return card.frame
+        }
+        func placement(_ origin: NSPoint, on screen: NSScreen, avoiding rects: [NSRect]) -> NSPoint? {
+            guard let display = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  CGDisplayIsAsleep(display.uint32Value) == 0 else { return nil }
+            let visible = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+            guard visible.width >= size.width, visible.height >= size.height else { return nil }
+            let x = min(max(origin.x, visible.minX), visible.maxX - size.width)
+            let y = min(max(origin.y, visible.minY), visible.maxY - size.height)
+            let frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+            return rects.contains(where: { $0.intersects(frame) }) ? nil : frame.origin
+        }
+        let petIsVisible = workbenchState.petIsVisible && panel.isVisible
+        if petIsVisible, let screen = panel.screen {
+            let pet = panel.frame
+            let x = pet.midX - size.width / 2
+            let y = pet.midY - size.height / 2
+            for point in [NSPoint(x: x, y: pet.maxY + 8), NSPoint(x: x, y: pet.minY - size.height - 8),
+                          NSPoint(x: pet.maxX + 8, y: y), NSPoint(x: pet.minX - size.width - 8, y: y)] {
+                if let origin = placement(point, on: screen, avoiding: visiblePanels + [pet]) { return origin }
+            }
+        }
+        guard let paw = statusButtonScreenFrame,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: paw.midX, y: paw.midY)) }) else { return nil }
+        return placement(NSPoint(x: paw.midX - size.width / 2, y: paw.minY - size.height - 8),
+                         on: screen, avoiding: petIsVisible ? visiblePanels + [panel.frame] : visiblePanels)
+    }
+
+    private func hideUpdateHint() {
+        updateHintHide?.cancel()
+        updateHintHide = nil
+        updateHintWindow?.orderOut(nil)
+        updateHintWindow = nil
+    }
+
+    @objc private func openAvailableUpdate() {
+        hideUpdateHint()
+        openWorkbench()
+    }
+
     private func startPresentationMonitor() {
         updatePresentationVisibility(initial: true)
         let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
@@ -4538,7 +4792,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
     }
 
     private func updatePresentationVisibility(initial: Bool = false) {
-        guard !web.isDragging, let covered = desktopDisplayCoveredByPresentation() else {
+        guard !web.isDragging, fileDropHoveringViews.isEmpty,
+              let covered = desktopDisplayCoveredByPresentation() else {
             lastPresentationSample = nil
             return
         }
@@ -4563,12 +4818,15 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         let presentingPID = foregroundPresentation ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         var coveringPID: pid_t?
         let topInset = screen.safeAreaInsets.top
+        let normalLevel = Int(CGWindowLevelForKey(.normalWindow))
+        let dragLevel = Int(CGWindowLevelForKey(.draggingWindow))
 
-        // Window Server orders windows front to back. Ignore system surfaces, the pet,
-        // and small tools. A window on another display cannot suppress the pet here.
+        // A drag image can be attributed to an app and cover the whole display.
+        // Elevated presentation windows are only considered for the presenting app.
         for window in windows {
             guard let pid = window[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
-                  let layer = window[kCGWindowLayer as String] as? Int, layer >= 0,
+                  let layer = window[kCGWindowLayer as String] as? Int,
+                  layer >= normalLevel, layer < dragLevel, layer == normalLevel || pid == presentingPID,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
                   let info = window[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: info) else { continue }
@@ -4603,6 +4861,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             showReminders()
             if focus.showsCard { showFocusCard() }
         } else {
+            hideUpdateHint()
             web.cancelPointerInteraction()
             send("cancelPetLove()")
             panel.orderOut(nil)
@@ -4615,6 +4874,7 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
             hideFocusCard()
             hideQuickBar()
             hideDropChoice()
+            fileDropHoveringViews.removeAll()
             hideTrashToast()
             hideWeatherCard()
             hideCatLetter()
@@ -4671,6 +4931,8 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         if let clipboardClickMonitor { NSEvent.removeMonitor(clipboardClickMonitor) }
         stopSelectionWatcher()
         trashToastHide?.cancel()
+        updateHintRetry?.invalidate()
+        hideUpdateHint()
         quickBarTimer?.invalidate()
         if let dropChoiceMonitor { NSEvent.removeMonitor(dropChoiceMonitor) }
         if let dropChoiceLocalMonitor { NSEvent.removeMonitor(dropChoiceLocalMonitor) }
@@ -4802,6 +5064,9 @@ final class DesktopPet: NSObject, NSApplicationDelegate, WKNavigationDelegate, N
         let visibilityItem = menuItem(petVisibilityMenuTitle, #selector(toggleTemporaryPetVisibility))
         if recallFirst { menu.addItem(visibilityItem) }
         menu.addItem(menuItem("打开工作台", #selector(openWorkbench)))
+        if fromStatusBar && workbenchState.availableUpdateVersion != nil {
+            menu.addItem(menuItem("查看新版", #selector(openAvailableUpdate)))
+        }
         if #available(macOS 26, *), let recorder = meetingRecorder,
            let activeItem = activeMeetingMenuItem(for: recorder.phase) {
             menu.addItem(activeItem)

@@ -87,17 +87,19 @@ struct PetStatusToast: View {
     enum Tone {
         case normal
         case hint
+        case update
         case failure
     }
 
     @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     private var badge: (glyph: PixelIconKind, color: Color) {
         switch tone {
         case .normal: return (.check, palette.accent)
         case .hint: return (.clip, palette.inkSoft)
+        case .update: return (.paw, palette.accentDeep)
         case .failure: return (.close, palette.red)
         }
     }

@@ -50,6 +50,10 @@ npm run assets:check
 
 从 `pixel80-v44` 起，工作台的 NO05～NO08 共用 [80×80 鼻型源稿](../centered-noses.aseprite)。每款各占一个独立层，鼻尖与嘴层的单格人中对准 x37。用 `npm run assets:export -- cat.centered-noses` 和 `npm run assets:export -- cat.centered-noses --out desktop/assets-pixel80` 分别重导 Web 与原生素材。如果改了鼻尖的行号，同步更新 `centeredNoseTips`。默认原色的小方鼻继续继承配方中已批准的色值和三格形状，圆角鼻 NO02 与 v39～v41 历史形状读原素材。
 
+## 共用短袜
+
+`pixel80-v69` 的「短袜」和「胸斑加短袜」从 `ragdoll-stock` 与 `ragdoll-coat-roles` 读取布偶原色四爪的形状和阴影。接收品种按自己的浅毛颜色着色，四爪以外继续使用对应的身体分布。修改布偶源稿后，核对两种选项以及原色、高白袜和旧像素存档。
+
 ## 验证
 
 不带 `preview` 的 Aseprite 检查会比对源稿直接合成、配方合成和冻结的正式 PNG，验证 30 色上限、遮罩、换件范围和关闭部件后的底毛。它还在内存的临时遮罩副本里加一格，验证十二只都只改同一格，再恢复并重比。可用 `--script-param preview=1` 查看尚未批准的美术编辑，不覆盖正式对照。

@@ -248,7 +248,7 @@ struct FocusCard: View {
     @FocusState private var timerFocus: TimerControl?
     private var showsTimerControls: Bool { timerHovered || timerFocus != nil }
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
     private var focusFinished: Bool { model.result == .focusFinished }
     private var timerStatus: String {
         if model.paused { return "已暂停" }
@@ -419,7 +419,7 @@ struct FocusMinutesCard: View {
     @AppStorage("workbenchTheme") private var theme = WorkbenchTheme.sand
     @FocusState private var focused: Bool
 
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
     private var editing: Bool { maximumRemaining != nil }
     private var valid: Bool {
         if let maximumRemaining { return model.remainingSeconds(upTo: maximumRemaining) != nil }
@@ -440,8 +440,8 @@ struct FocusMinutesCard: View {
                 }
 
                 HStack(spacing: 8) {
-                    PixelTextField(text: $model.text, placeholder: editing ? "分:秒" : "分钟", palette: palette)
-                        .focused($focused)
+                    PixelTextField(text: $model.text, placeholder: editing ? "分:秒" : "分钟",
+                                   palette: palette, focus: $focused)
                         .onSubmit(onStart)
                         .accessibilityLabel(editing ? "本轮剩余时间" : "专注分钟数")
                         .accessibilityIdentifier("focus-minutes-field")

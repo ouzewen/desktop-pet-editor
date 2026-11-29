@@ -120,7 +120,7 @@ struct ClipboardCard: View {
     @State private var copiedID: UUID?
 
     static let width: CGFloat = 300
-    private var palette: PixelPalette { theme.windowPalette }
+    private var palette: PixelPalette { theme.appearancePalette }
 
     var body: some View {
         PixelPanel(palette: palette, padding: 12) {

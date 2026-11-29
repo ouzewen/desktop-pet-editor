@@ -46,7 +46,7 @@ const mix = (a: Color, b: Color, t: number): Color => [
 const scale = (a: Color, diff: number): Color => [clamp(a[0] + diff), clamp(a[1] + diff), clamp(a[2] + diff)];
 const warm = ([r, g, b]: Color) => r - b >= 18 && r - g >= 8;
 
-function recipePalette(id: CatCoatRecipeId, coat: RecipeCoat) {
+function recipePalette(id: CatCoatRecipeId, coat: RecipeCoat, general: boolean) {
   const source: Anchors = swatches[id];
   const inkColors = new Set(source.outline);
   const [a, b, c] = source.fur.map(n => tone(rgb(n))) as [number, number, number];
@@ -57,6 +57,9 @@ function recipePalette(id: CatCoatRecipeId, coat: RecipeCoat) {
   const softGold = id === 'CC11';
   const deep = mix(mark, black, softGold ? .12 : id === 'black' ? .2 : .25);
   const faceLine = id === 'black' ? undefined : line;
+  // The general schemes retain a dark patch on multicolor coats even
+  // when their marking swatch is relatively light (silver, lavender).
+  const darkPatch = general ? mix(mark, [30, 24, 29], .52) : mark;
   return (native: Color, role: number) => {
     if (role === pigment.feature) return native;
     const isLine = role === pigment.outline || inkColors.has(code(native));
@@ -66,7 +69,7 @@ function recipePalette(id: CatCoatRecipeId, coat: RecipeCoat) {
     }
     const t = tone(native);
     if (source.split && t < b - 7 && !warm(native)) {
-      return scale(mark, (t - tone(rgb(source.split.dark))) * .56);
+      return scale(darkPatch, (t - tone(rgb(source.split.dark))) * .56);
     }
     if (source.split && warm(native) && t < c - 16) {
       return scale(base, (t - tone(rgb(source.split.warm))) * .65);
@@ -79,9 +82,9 @@ function recipePalette(id: CatCoatRecipeId, coat: RecipeCoat) {
 }
 
 export function paintRecipeCoat(target: ImageData, roles: Uint8ClampedArray | undefined,
-  id: CatCoatRecipeId, coat: RecipeCoat,
+  id: CatCoatRecipeId, coat: RecipeCoat, general = false,
 ) {
-  const color = recipePalette(id, coat);
+  const color = recipePalette(id, coat, general);
   const {data} = target;
   for (let i = 0; i < data.length; i += 4) {
     if (!data[i + 3]) continue;
@@ -91,7 +94,7 @@ export function paintRecipeCoat(target: ImageData, roles: Uint8ClampedArray | un
   if (roles) collapseNearFurSwatches(target, roles);
 }
 
-function collapseNearFurSwatches({data}: ImageData, roles: Uint8ClampedArray) {
+export function collapseNearFurSwatches({data}: ImageData, roles: Uint8ClampedArray, maxDistance = 10) {
   const colors = new Map<number, { count: number; furOnly: boolean }>();
   const read = (i: number) => data[i]! << 16 | data[i + 1]! << 8 | data[i + 2]!;
   for (let i = 0; i < data.length; i += 4) {
@@ -104,7 +107,7 @@ function collapseNearFurSwatches({data}: ImageData, roles: Uint8ClampedArray) {
   }
   while (colors.size > 30) {
     const fur = [...colors].filter(([, v]) => v.furOnly).sort((a, b) => a[1].count - b[1].count);
-    let closest = 10;
+    let closest = maxDistance;
     let pair: readonly [number, number] | undefined;
     for (const [a] of fur) {
       for (const [b] of fur) {

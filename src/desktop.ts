@@ -1,7 +1,10 @@
+import { availableMarkingFields, markingChoices, supportsMarkingField, type MarkingField } from './coat-layers/markings';
+import { coatBaseColors, nativeBaseSwatches } from './coat-layers/base-color';
+import { diluteCalicoFaceBottom } from './coat-layers/generated';
 import { checkPhotoFurEditing, checkPhotoSplitEars } from './desktop-photo-fur-check';
 import { checkDragArtwork, checkPixel80Review } from './desktop-pixel80-check';
 import { catPhotoEarPigments } from './cat-photo-request';
-import { vanGoghHat, vanGoghJacket, catAccessoryOriginalSide, catHeadAccessories, catPhotoEarSides, catPhotoParts } from './pet-assets';
+import { CAT_SIZE, vanGoghHat, vanGoghJacket, catAccessoryOriginalSide, catHeadAccessories, catPhotoEarSides, catPhotoParts } from './pet-assets';
 import { appearanceFromCatPhoto, appearanceFromCatPhotoViews } from './cat-photo';
 import { furPatchBounds, furPatchDimensions, furPatchLimit, furPatchPresets } from './cat-fur-patches';
 import { prepareCatAssets as prepareLegacyCatAssets } from './cat-legacy-render';
@@ -11,20 +14,18 @@ import { catFileActionFrameAt, type CatFileAction } from './cat-file-action';
 import { catListeningFrameAt } from './cat-listening';
 import { Motion } from './motion';
 import { options, presets } from './model';
-import { canChooseCatFaceBase, catCoatCards, catCoatColors, catCoatSchemes, catFeatureColors, catHeadphoneColors, catIrisColors, catMarkingOptions, catOptions, catPaletteColors, catPresets, currentFurPatternColors,
+import { catCoatCards, catCoatColors, catCoatSchemes, catFeatureColors, catHeadphoneColors, catIrisColors, coatLayerOptions, catMarkingOptions, catOptions, catPaletteColors, catPresets, currentFurPatternColors, nativePaleInCoatDistribution,
   orangeCatOptions, readPetConfig, type CatCoatScheme, type CatConfig, type CatIrisColor, type PetConfig } from './cat';
-import { catEditorImage, catEditorSide, photoFurEditorData, prepareCatCustomization, prepareStructuredCatCustomization, readCatEditSource, saveCatInk, seedCatInkForEditor,
+import { catBodyEditFrame, catEditorImage, catEditorSide, photoFurEditorData, prepareCatCustomization, prepareStructuredCatCustomization, readCatEditSource, saveCatInk, seedCatInkForEditor,
   type CatCustomization, type CatEditSource, type CatInkSource } from './cat-custom';
 import { catTypingFrameDuration, currentTypingAnimation, frenzyHeatFrameAt } from './cat-typing';
-import { actions, assetsReady, catMarkingLayout, catNaturalSwatches, catArtVersionForCustomization, build84CatArtVersion, componentCatArtVersion, hasCuratedCoatRecipes, currentTypingInkVersion, frameCount, horizontalGazeRange, pointerGazeLimit, prepareCatAssets, render, type Action, type CatEdge, type Gaze, type TypingMode } from './render';
+import { actions, assetsReady, catMarkingLayout, catNaturalSwatches, catArtVersionForCustomization, editableCoatLayers, supportsCoatBaseColor, supportsLayeredMarkings, currentTypingInkVersion, frameCount, horizontalGazeRange, pointerGazeLimit, prepareCatAssets, render, replacementMarkingFields, type Action, type CatEdge, type Gaze, type TypingMode } from './render';
 
 const canvas = document.querySelector('canvas')!;
 let preview: { freeze: boolean; config: PetConfig; action: Action; listening: boolean; fileAction?: CatFileAction;
   typingMode: TypingMode; started: number; frenzyStarted?: number } | undefined;
 let visibleSource: CatEditSource | undefined;
 let visibleCustom: CatCustomization | undefined;
-let visibleTransientPose = false;
-let visibleApprovedIdle = false;
 let custom: CatCustomization | undefined;
 let customRequest = 0;
 let gaze: Gaze = { x: 0, y: 0 };
@@ -116,40 +117,105 @@ const workbenchCoatCards = Object.fromEntries(
   }),
 );
 
-const portraitCrop = [16, 2, 288, 288] as const;
-// The detail cards frame the matching part on the existing sitting sprite.
+// Workbench cards share an 80×80 tile. Parts use a fixed rectangle on
+// that grid and an integer zoom for their whole group.
 const partCrops = {
-  ear: [52, 11, 198, 85],
-  nose: [129, 111, 44, 45],
-  mouth: [127, 125, 48, 39],
-  tail: [188, 159, 112, 131],
+  ear: [8, 2, 60, 26, 1],
+  leftEar: [8, 2, 30, 26, 2],
+  rightEar: [38, 2, 30, 26, 2],
+  eye: [17, 20, 40, 17, 2],
+  nose: [30, 25, 16, 16, 4],
+  mouth: [30, 28, 16, 16, 4],
+  tail: [42, 37, 37, 38, 2],
 } as const;
+const markingCrops = {
+  foreheadMark: [22, 10, 32, 21, 2],
+  cheekMark: [12, 23, 51, 22, 1],
+  bodyMark: [12, 44, 52, 28, 1],
+  tailMark: [57, 47, 14, 24, 3],
+} as const satisfies Record<MarkingField, readonly [number, number, number, number, number]>;
+type ThumbnailCrop = 'portrait' | 'coat-head' | 'coat-body' | keyof typeof partCrops | MarkingField | 'accessory';
+const coatHeadCrop = [10, 0, 60, 45, 1] as const;
+
+// Keep the existing separation for body-only previews.
+const roundedChinRows = [[28, 49, 44], [29, 48, 45], [31, 46, 46], [33, 44, 47]] as const;
+const coatPreviewFaceBottom = diluteCalicoFaceBottom.map((bottom, x) =>
+  roundedChinRows.reduce<number>((edge, [left, right, row]) =>
+    x >= left && x <= right ? Math.max(edge, row) : edge, bottom));
+const cardTileSide = coatPreviewFaceBottom.length;
+
+function drawCoatBodyThumbnail(source: ImageData, ctx: CanvasRenderingContext2D) {
+  const first = Math.min(...coatPreviewFaceBottom) + 1;
+  // Keep the source grid and horizontal anchor. Center each fixed region
+  // vertically without zooming the contents or measuring transparent edges.
+  const shift = Math.floor(first / 2) - first;
+  const region = ctx.createImageData(cardTileSide, cardTileSide);
+  coatPreviewFaceBottom.forEach((bottom, x) => {
+    for (let y = bottom + 1; y < cardTileSide; y++) {
+      const from = (y * cardTileSide + x) * 4;
+      const to = ((y + shift) * cardTileSide + x) * 4;
+      region.data.set(source.data.subarray(from, from + 4), to);
+    }
+  });
+  ctx.putImageData(region, 0, 0);
+}
 
 function thumbnailRenderer() {
   const sprite = document.createElement('canvas');
   const tile = document.createElement('canvas');
   const ctx = tile.getContext('2d')!;
-  return (config: PetConfig, crop: readonly [number, number, number, number], overlay?: CatCustomization, approvedStockIdle = false) => {
-    render(sprite, config, 'sit', 0, undefined, { custom: overlay, approvedStockIdle });
+  const grid = document.createElement('canvas');
+  grid.width = grid.height = cardTileSide;
+  const gridContext = grid.getContext('2d', { willReadFrequently: true })!;
+  gridContext.imageSmoothingEnabled = false;
+  return (config: PetConfig, crop: ThumbnailCrop, overlay?: CatCustomization) => {
+    render(sprite, config, 'sit', 0, undefined, { custom: overlay, approvedStockIdle: true });
     if (sprite.title) throw Error(sprite.title);
-    const [, , width, height] = crop;
-    const scale = Math.min(1, 96 / width, 112 / height);
-    tile.width = Math.round(width * scale);
-    tile.height = Math.round(height * scale);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(sprite, ...crop, 0, 0, tile.width, tile.height);
+    if (crop === 'accessory') {
+      // The same fixed portrait is used in the accessory menu and shop.
+      tile.width = tile.height = 96;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sprite, 16, 2, 288, 288, 0, 0, 96, 96);
+    } else {
+      gridContext.clearRect(0, 0, cardTileSide, cardTileSide);
+      gridContext.drawImage(sprite, 0, 0, cardTileSide, cardTileSide);
+      tile.width = tile.height = cardTileSide;
+      ctx.imageSmoothingEnabled = false;
+      if (crop === 'portrait') {
+        ctx.drawImage(grid, 0, 0);
+      } else if (crop === 'coat-body') {
+        drawCoatBodyThumbnail(gridContext.getImageData(0, 0, cardTileSide, cardTileSide), ctx);
+      } else {
+        const [x, y, width, height, zoom] = crop === 'coat-head' ? coatHeadCrop
+          : crop in markingCrops ? markingCrops[crop as MarkingField] : partCrops[crop as keyof typeof partCrops];
+        const w = width * zoom;
+        const h = height * zoom;
+        ctx.drawImage(grid, x, y, width, height, Math.floor((cardTileSide - w) / 2), Math.floor((cardTileSide - h) / 2), w, h);
+      }
+    }
     return tile.toDataURL('image/png').slice('data:image/png;base64,'.length);
   };
 }
 
+const workbenchEyes = { Y01: catOptions.eye.Y01, Y02: catOptions.eye.Y02 };
+
 function renderAppearanceThumbnails() {
   const thumbnail = thumbnailRenderer();
   const orange = catPresets.preset_cat_orange;
+  const parts = Object.fromEntries((Object.keys(partCrops) as (keyof typeof partCrops)[]).map(part => {
+    const options = part === 'eye' ? workbenchEyes
+      : part === 'leftEar' || part === 'rightEar' ? catOptions.ear : catOptions[part];
+    const model = part === 'eye' ? catPresets.preset_cat_calico : orange;
+    return [part, Object.fromEntries(Object.keys(options).map(id =>
+      [id, thumbnail(readDesktopAppearance({ ...model, [part]: id }), part)]))];
+  }));
+  // Orange's round eyes are baked into the head, so its cards use its own preview.
+  parts.orangeEye = Object.fromEntries(Object.keys(workbenchEyes).map(eye =>
+    [eye, thumbnail(readDesktopAppearance({ ...orange, eye }), 'eye')]));
   return {
-    breeds: Object.fromEntries(Object.entries(catPresets).map(([id, config]) => [id, thumbnail(readPetConfig(config), portraitCrop)])),
-    parts: Object.fromEntries((Object.keys(partCrops) as (keyof typeof partCrops)[]).map(part => [
-      part, Object.fromEntries(Object.keys(catOptions[part]).map(id => [id, thumbnail(readPetConfig({ ...orange, [part]: id }), partCrops[part])])),
-    ])),
+    breeds: Object.fromEntries(Object.entries(catPresets).map(([id, config]) =>
+      [id, thumbnail(readDesktopAppearance(config), 'portrait')])),
+    parts,
   };
 }
 
@@ -162,7 +228,7 @@ function renderAccessoryThumbnails() {
     .filter(id => id !== 'A00')
     .map(id => {
       const accessory = slot === 'clothing' && id === vanGoghJacket ? vanGoghHat : orange.accessory;
-      return [id, thumbnail(readDesktopAppearance({ ...orange, accessory, [slot]: id }), portraitCrop, undefined, true)];
+      return [id, thumbnail(readDesktopAppearance({ ...orange, accessory, [slot]: id }), 'accessory')];
     })));
 }
 
@@ -176,7 +242,9 @@ function setGaze(next: Gaze) {
 }
 
 const fields = (choices: typeof options | typeof catOptions | typeof orangeCatOptions | typeof catMarkingOptions) =>
-  Object.fromEntries(Object.entries(choices).map(([key, values]) => [key,
+  Object.fromEntries(Object.entries(choices)
+    .filter(([key]) => key !== 'innerPupil' && key !== 'innerEyeColor')
+    .map(([key, values]) => [key,
     key === 'coat'
       ? Object.entries(catCoatSchemes).map(([id, { name, colors }]) => ({ id, name, colors }))
       : key === 'noseColor' || key === 'earColor'
@@ -184,7 +252,7 @@ const fields = (choices: typeof options | typeof catOptions | typeof orangeCatOp
           ...('color' in option ? { colors: [option.color] } : {}) }))
       : key === 'headphoneColor'
         ? Object.entries(catHeadphoneColors).map(([id, { name, shades }]) => ({ id, name, colors: [shades[2]] }))
-      : Object.entries(values).map(([id, name]) => {
+      : Object.entries(key === 'eye' && choices !== options ? workbenchEyes : values).map(([id, name]) => {
         if (key === 'accessory' && Object.hasOwn(catHeadAccessories, id)) {
           return { id, name, accessoryCategory: catHeadAccessories[id as keyof typeof catHeadAccessories][1],
             accessorySide: catAccessoryOriginalSide(id) };
@@ -253,12 +321,103 @@ Object.assign(window, {
       if (draft.frame !== 'CAT') return {};
       const thumbnail = thumbnailRenderer();
       return Object.fromEntries((workbenchCoatCards[draft.palette] ?? []).map(({ id }) => [
-        id, thumbnail(readDesktopAppearance({ ...draft, coat: id }), portraitCrop, custom, true),
+        id, thumbnail(readDesktopAppearance({ ...draft, coat: id }), 'portrait', custom),
       ]));
+    },
+    coatLayerCards: async (config: unknown, field: 'coatCoverage' | 'coatFaceCoverage' | 'coatBodyCoverage' | 'coatDetail') => {
+      await desktopReady;
+      const draft = readDesktopAppearance(config);
+      if (draft.frame !== 'CAT') return [];
+      const layers = editableCoatLayers(draft, custom);
+      const choices = { coatCoverage: layers?.coverage, coatFaceCoverage: layers?.faceCoverage,
+        coatBodyCoverage: layers?.bodyCoverage, coatDetail: layers?.detail };
+      const options = choices[field];
+      if (!options) return [];
+      const thumbnail = thumbnailRenderer();
+      const crops: Record<typeof field, ThumbnailCrop> = {
+        coatCoverage: 'portrait', coatDetail: 'portrait',
+        coatFaceCoverage: 'coat-head', coatBodyCoverage: 'coat-body',
+      };
+      const presets = field === 'coatCoverage' ? layers?.coveragePresets ?? [] : [];
+      const preservesFace = field === 'coatCoverage' && layers?.bodyOnlyPresets === true;
+      // Stock tortoiseshell has no pale fur. A saved whole-cat preset can
+      // still add pale fur, so in that case inheritance and no base stay separate.
+      const noBaseByField: Partial<Record<typeof field, string>> = {
+        coatFaceCoverage: 'face-none', coatBodyCoverage: 'body-none',
+      };
+      const nativeNoBase = draft.palette === 'CC10' && (!draft.coatCoverage || draft.coatCoverage === 'native')
+        ? noBaseByField[field]
+        : undefined;
+      const choicesWithPresets = [...options, ...presets].filter(choice => choice.id !== nativeNoBase);
+      return choicesWithPresets.map(choice => {
+        const { id } = choice;
+        const selectionAlias = id === 'native' ? nativeNoBase : undefined;
+        const config = { ...draft, [field]: id };
+        if (id === 'native') delete config[field];
+        if (field === 'coatCoverage') {
+          if (!preservesFace) delete config.coatFaceCoverage;
+          delete config.coatBodyCoverage;
+        }
+        const coveragePreset = presets.find(preset => preset.id === id);
+        if (coveragePreset) {
+          delete config.coatCoverage;
+          if (!preservesFace) config.coatFaceCoverage = coveragePreset.faceCoverage;
+          config.coatBodyCoverage = coveragePreset.bodyCoverage;
+        }
+        return { id, name: selectionAlias ? '无底色' : choice.name, secondary: choice.secondary, preservesFace, selectionAlias,
+          faceCoverage: coveragePreset?.faceCoverage, bodyCoverage: coveragePreset?.bodyCoverage,
+          png: thumbnail(readDesktopAppearance(config), crops[field], custom) };
+      });
+    },
+    markingCards: async (config: unknown, field: MarkingField) => {
+      await desktopReady;
+      const draft = readDesktopAppearance(config);
+      if (draft.frame !== 'CAT' || !availableMarkingFields(draft).includes(field)) return;
+      const thumbnail = thumbnailRenderer();
+      const options = editableCoatLayers(draft, custom);
+      const legacy = coatLayerOptions(catPresets.preset_cat_orange)?.detail.find(option => option.id === draft.coatDetail);
+      // Existing pre-layer markings and photo/archived source art are not
+      // convertible to region overlays without repainting their lower layers.
+      if (!options || !supportsLayeredMarkings(catArtVersionForCustomization(custom))) {
+        return { field, cards: [{ id: 'current', name: '当前花纹', png: thumbnail(draft, field, custom) }],
+          note: '这套外观保留当前花纹。' };
+      }
+      if (!supportsMarkingField(draft, field)) {
+        return { field, cards: [{ id: 'current', name: '当前花纹', png: thumbnail(draft, field, custom) }],
+          note: '预览保留当前尾纹。局部换纹适用于品种原尾。' };
+      }
+      const authoredBody = draft.palette === 'CC12' && field === 'bodyMark';
+      const key = authoredBody ? 'coatDetail' : field;
+      const choices = authoredBody ? options.detail.slice(1) : markingChoices[field];
+      const original = { ...draft };
+      delete original[key];
+      const originalPNG = thumbnail(original, field, custom);
+      const legacyBody = field === 'bodyMark' && draft.palette === 'CC01' && legacy && legacy.id !== 'native';
+      const cards = [{ id: 'native', name: legacyBody ? legacy.name : '品种原纹', png: originalPNG }];
+      const displayed = new Set([originalPNG]);
+      for (const { id, name } of choices) {
+        const png = thumbnail({ ...original, [key]: id }, field, custom);
+        if (displayed.has(png)) continue;
+        cards.push({ id, name, png });
+        displayed.add(png);
+      }
+      const note = legacyBody ? '保留来自旧外观的花纹方案。'
+        : cards.length === 1 ? '当前搭配只显示品种原纹。' : undefined;
+      return { field: key, cards, note };
     },
     catalog: () => ({
       coatCards: catCoatCards,
       workbenchCoatCards,
+      markingRegionsByPalette: Object.fromEntries((Object.keys(catOptions.palette) as CatConfig['palette'][]).map(
+        palette => [palette, availableMarkingFields({ palette })],
+      )),
+      nativePaleInCoatDistribution,
+      calicoLegacyCoverageNames: Object.fromEntries((coatLayerOptions(catPresets.preset_cat_calico)?.coverage ?? [])
+        .filter(choice => choice.secondary).map(({ id, name }) => [id, name])),
+      coatBaseColorsByPalette: Object.fromEntries(Object.entries(nativeBaseSwatches).map(([palette, native]) => [palette, [
+        { id: 'native', name: '品种原色', colors: [native] },
+        ...Object.entries(coatBaseColors).map(([id, { name, hex }]) => ({ id, name, colors: [hex] })),
+      ]])),
       photoEarMarks: Object.fromEntries(catPhotoEarSides.map(side => [side,
         Object.entries(catPhotoParts).flatMap(([id, part]) => 'side' in part && part.side === side ? [{
           id, name: (part.placement === 'crown' ? '靠头顶' : '靠外缘') + ' · '
@@ -270,9 +429,8 @@ Object.assign(window, {
       })),
       furPatchPresets: furPatchPresets.map(({ shapes, ...preset }) => ({ ...preset, shapes: shapes.map(({ id, name }) => ({ id, name })) })),
       furPatchBounds, furPatchDimensions, furPatchLimit,
-      faceBasePalettes: (Object.keys(catOptions.palette) as CatConfig['palette'][]).filter(canChooseCatFaceBase),
       fieldsByFrame: {
-        M1: fields(options), CAT: fields(catOptions), CAT_ORANGE: fields(orangeCatOptions), CAT_MARKINGS: fields(catMarkingOptions),
+        M1: fields(options), CAT: fields(catOptions), CAT_ORANGE: fields(orangeCatOptions),
       },
       presets: Object.entries(allPresets).map(([id, config]) => ({
         id, name: config.name, frame: config.frame,
@@ -288,6 +446,11 @@ Object.assign(window, {
       return preset?.frame === 'CAT' ? readPetConfig(preset) : preset;
     },
     normalize: readDesktopAppearance,
+    coatEditorMode: (config: PetConfig) => {
+      const layers = config.frame === 'CAT' ? editableCoatLayers(config, custom) : undefined;
+      return layers ? layers.faceCoverage ? 'local' : layers.bodyCoverage ? 'body' : 'whole' : 'flowers';
+    },
+    supportsCoatBaseColor: (config: PetConfig) => config.frame === 'CAT' && supportsCoatBaseColor(config, custom),
     appearanceFromPhoto: appearanceFromCatPhoto,
     appearanceFromPhotos: appearanceFromCatPhotoViews,
     gaze: (x: number, y: number) => setGaze({
@@ -311,31 +474,26 @@ Object.assign(window, {
       const listening = appearance.frame === 'CAT' && requested === 'listening';
       preview = { config: appearance, action, listening, fileAction: appearance.frame === 'CAT' ? fileAction : undefined,
         typingMode, started, frenzyStarted, freeze: requested === 'sit' && freeze };
+      // A still appearance should update even while WebKit defers its animation callbacks.
+      if (requested === 'sit') paintDesktopFrame?.(started);
+      return appearance.frame === 'CAT' && editableCoatLayers(appearance, custom) !== undefined;
     },
     previewSnapshot: async (photoResult = false, forEditor = false) => {
       await desktopReady;
       // Read the frame after the preview loop has drawn any pending appearance changes.
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       if (canvas.title) throw Error(canvas.title);
-      // Transient props and expressions are excluded from the editable sitting pose.
-      const layeredTyping = visibleSource?.action === 'typing' && !visibleCustom
-        && (visibleSource.artVersion === build84CatArtVersion || visibleSource.artVersion === componentCatArtVersion
-          || hasCuratedCoatRecipes(visibleSource.artVersion));
-      const snapshot = (visibleTransientPose || visibleApprovedIdle || layeredTyping) && visibleSource ? document.createElement('canvas') : canvas;
-      if (snapshot !== canvas && visibleSource) {
-        const { config, gaze, frame } = visibleSource;
-        // Keep the source pixel editor and custom-preset reconstruction on the authored layers.
-        render(snapshot, config, layeredTyping ? 'typing' : 'sit', visibleTransientPose ? 0 : frame, gaze,
-          visibleApprovedIdle || layeredTyping ? { ...visibleSource, custom: visibleCustom } : { custom: visibleCustom });
-      }
-      if (photoResult && visibleCustom && visibleCustom.ink?.scope !== 'photo-fur') {
+      const body = visibleSource ? catBodyEditFrame(visibleSource, visibleCustom) : undefined;
+      const snapshot = body?.canvas ?? canvas;
+      if (snapshot.title) throw Error(snapshot.title);
+      if (photoResult && body?.custom && body.custom.ink?.scope !== 'photo-fur') {
         throw Error('照片结果仍在加载，请重新打开编辑器');
       }
-      let source: CatEditSource | CatInkSource | undefined = visibleSource;
-      if (visibleSource && visibleCustom) {
-        source = { ...visibleSource, pixelEdits: seedCatInkForEditor(snapshot, visibleSource, visibleCustom) };
-      } else if (visibleSource && photoResult) {
-        source = { ...visibleSource, pixelEdits: { version: 1, scope: 'photo-fur', parts: {} } };
+      let source: CatEditSource | CatInkSource | undefined = body?.source;
+      if (body?.custom) {
+        source = { ...body.source, pixelEdits: seedCatInkForEditor(snapshot, body.source, body.custom) };
+      } else if (body && photoResult) {
+        source = { ...body.source, pixelEdits: { version: 1, scope: 'photo-fur', parts: {} } };
       }
       const restricted = source && 'pixelEdits' in source && source.pixelEdits.scope === 'photo-fur' ? source : undefined;
       const side = catEditorSide(source);
@@ -343,11 +501,12 @@ Object.assign(window, {
       return { png: image.toDataURL('image/png'), source: source ?? null,
         ...(forEditor && restricted ? photoFurEditorData(restricted, side) : {}) };
     },
-    exportPreviewPNG: async () => {
+    exportPreviewPNG: async (catBodyOnly = false) => {
       await desktopReady;
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       if (canvas.title) throw Error(canvas.title);
-      return catEditorImage(canvas, catEditorSide(visibleSource)).toDataURL('image/png');
+      const body = catBodyOnly && visibleSource ? catBodyEditFrame(visibleSource, visibleCustom) : undefined;
+      return catEditorImage(body?.canvas ?? canvas, catEditorSide(body?.source ?? visibleSource)).toDataURL('image/png');
     },
     savePixelEdits: saveCatInk,
     setCustom: async (png: string | null, reference: unknown = null) => {
@@ -383,6 +542,7 @@ Object.assign(window, {
     drag: (dx: number, elapsed?: number) => motion.drag(dx, elapsed),
     release: () => motion.release(),
     setListening: (active: boolean) => motion.setListening(active),
+    setFocusTyping: (active: boolean) => motion.setFocusTyping(active),
     canPlayPetLoveAt,
     hasVisiblePixelAt,
     playPetLoveAt: (first: [number, number], second: [number, number]) =>
@@ -421,21 +581,22 @@ void desktopReady.then(() => {
         const action = isCatWalk ? 'sit' : preview.action;
         const renderedFrame = isCatWalk || preview.listening || preview.fileAction ? 0 : frame;
         const artVersion = pixel80Art ? catArtVersionForCustomization(custom) : undefined;
-        visibleApprovedIdle = render(canvas, config, action, renderedFrame, gaze, {
+        render(canvas, config, action, renderedFrame, gaze, {
           approvedStockIdle: !isCatWalk, artVersion,
           typingMode: preview.typingMode, typingAnimation: currentTypingAnimation, frenzyHeatFrame, laptopVersion: 'clean', outlineVersion: 'adaptive', stretch, custom,
           listeningFrame: preview.listening ? frame : undefined,
           fileAction: preview.fileAction && fileActionFrame !== undefined ? {kind: preview.fileAction, frame: fileActionFrame} : undefined,
         });
+        const replacementMarkings = config.frame === 'CAT' && custom?.ink ? replacementMarkingFields(config, custom.source) : [];
         visibleSource = config.frame === 'CAT' && (action === 'sit' || action === 'typing')
           ? { config, action, frame: renderedFrame, gaze,
             artVersion, typingMode: preview.typingMode, frenzyHeatFrame,
+            ...(replacementMarkings.length ? { replacementMarkings } : {}),
             typingAnimation: currentTypingAnimation, laptopVersion: 'clean', outlineVersion: 'adaptive', typingInkVersion: currentTypingInkVersion, typingMouthVersion: 'shared',
             typingLayout: 'aligned', tailArtVersion: 'clean', earLayout: 'shared', markingLayout: catMarkingLayout(config.pattern),
             furPatternColors: currentFurPatternColors, legacyNoseOutline: false }
           : undefined;
         visibleCustom = custom;
-        visibleTransientPose = preview.listening || fileActionFrame !== undefined;
         previous = frame;
         previousHeat = frenzyHeatFrame;
         previousPreview = preview;

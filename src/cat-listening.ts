@@ -114,8 +114,24 @@ function keepListeningEdits(base: Uint32Array, result: Uint32Array, map: Int32Ar
   }
 }
 
+function connectListeningSmile(base: Uint32Array, result: Uint32Array, map: Int32Array, edits?: ReadonlySet<number>) {
+  const grid = listeningGrid;
+  const tip = (33 * CAT_SIZE + 32) * grid;
+  const below = tip + CAT_SIZE * grid;
+  const source = map[tip]!;
+  const background = source - CAT_SIZE * grid;
+  // At peak right lean, nearest-neighbor sampling lifts the left corner
+  // two rows from the lip. Move the corner down one row without adding ink.
+  if ([source, background, map[below]!].some(i => edits?.has(listeningCell(i)))) return;
+  for (let row = 0; row < grid; row++) {
+    const offset = row * CAT_SIZE;
+    result.fill(base[background]!, tip + offset, tip + offset + grid);
+    result.fill(base[source]!, below + offset, below + offset + grid);
+  }
+}
+
 export function warpListeningPixels(base: Uint32Array, result: Uint32Array, frame: number, pixel80 = false,
-  edits?: ReadonlySet<number>,
+  edits?: ReadonlySet<number>, standardSmile = false,
 ) {
   result.set(base);
   if (frame === 0 && !pixel80) return;
@@ -123,5 +139,6 @@ export function warpListeningPixels(base: Uint32Array, result: Uint32Array, fram
   for (let index = 0; index < map.length; index++) {
     result[index] = base[map[index]!] ?? 0;
   }
+  if (pixel80 && standardSmile && frame === 6) connectListeningSmile(base, result, map, edits);
   if (pixel80 && edits?.size) keepListeningEdits(base, result, map, edits);
 }

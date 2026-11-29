@@ -282,9 +282,8 @@ struct MeetingWorkbenchView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            .background(palette.panel)
-            .clipShape(PixelBox(corner: 3))
-            .overlay(PixelBox(corner: 3).stroke(palette.borderSoft, lineWidth: 1).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background(WorkbenchPixelSurface(palette: palette, fill: palette.panel))
         }
         .padding(WorkbenchLayout.panelGap)
         .onChange(of: model.selected?.id, initial: true) {
@@ -345,8 +344,7 @@ struct MeetingWorkbenchView: View {
             .accessibilityIdentifier("meeting-record-toggle")
         }
         .padding(12)
-        .background(PixelBox(corner: 3).fill(palette.panelAlt))
-        .overlay(PixelBox(corner: 3).stroke(palette.borderSoft, lineWidth: 1).allowsHitTesting(false))
+        .background(WorkbenchPixelSurface(palette: palette, fill: palette.panelAlt))
     }
 
     @ViewBuilder
@@ -466,23 +464,17 @@ struct MeetingWorkbenchView: View {
                     Button {
                         historySearch = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(palette.inkSoft)
+                        PixelGlyph(kind: .close, color: palette.inkSoft, size: 9)
+                            .frame(width: 18, height: 18)
                     }
-                    .buttonStyle(.plain)
+                    .workbenchButton(palette: palette, card: true, quiet: true)
                     .accessibilityLabel("清空搜索")
                     .accessibilityIdentifier("meeting-history-clear-search")
                 }
             }
             .font(WorkbenchTypography.body())
             .padding(7)
-            .background(PixelBox(corner: 3).fill(palette.panel))
-            .overlay {
-                let focused = searchingHistory
-                PixelBox(corner: 3, inset: 0.5)
-                    .stroke(focused ? palette.accentDeep : palette.borderSoft, lineWidth: focused ? 2 : 1)
-                    .allowsHitTesting(false)
-            }
+            .workbenchCardField(palette: palette, focused: searchingHistory)
 
             Text("例如 2026年11月21日")
                 .font(WorkbenchTypography.supporting())
@@ -509,17 +501,8 @@ struct MeetingWorkbenchView: View {
                 Spacer(minLength: 0)
                 if selected { PixelGlyph(kind: .arrowRight, color: palette.inkSoft, size: 13) }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
-            .background {
-                if selected {
-                    PixelBox(corner: 3).fill(palette.panel)
-                        .overlay(PixelBox(corner: 3).stroke(palette.accentDeep, lineWidth: 1))
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .workbenchButton(palette: palette, selected: selected, quiet: true)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("meeting-history-row-\(record.id)")
@@ -634,8 +617,7 @@ struct MeetingWorkbenchView: View {
         .id(document)
         .id(record.id)
         .frame(maxHeight: .infinity)
-        .background(PixelBox(corner: 3).fill(palette.panelAlt))
-        .overlay(PixelBox(corner: 3).stroke(palette.borderSoft, lineWidth: 1).allowsHitTesting(false))
+        .background(RoundedRectangle(cornerRadius: 10).fill(palette.panelAlt))
     }
 
     @ViewBuilder
