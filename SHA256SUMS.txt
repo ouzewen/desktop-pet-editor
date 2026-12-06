@@ -1,2 +1,2 @@
-33e59c5e29103f1fabe488f389abbb83033e8c2507fdf86dd2b9ede75f085235  DesktopPet-v0.12.5-build400-macos-arm64.zip
-4d80f3205eec800046ce2cb235d99bb1b50284570284074487a3c1d7c0b87c73  DesktopPet-v0.12.5-build400-macos-arm64.dmg
+7d25eac42f16fecfd71cc27de368640a6c7b2727862acfd489591fa190abdc4e  DesktopPet-v0.12.5-build401-macos-arm64.zip
+510e20114ed8d61293069c80e0b5897e43a0701a88a50ced50602e7d41189b65  DesktopPet-v0.12.5-build401-macos-arm64.dmg
