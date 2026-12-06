@@ -6,6 +6,17 @@
     <description>桌宠 macOS 公开内测频道</description>
     <language>zh-CN</language>
     <item>
+      <title>陪你喵 0.12.5（构建 400）</title>
+      <link>https://github.com/ouzewen/desktop-pet-editor/releases/tag/v2026-12-06-build400</link>
+      <pubDate>Sun, 06 Dec 2026 09:43:05 GMT</pubDate>
+      <sparkle:version>400</sparkle:version>
+      <sparkle:shortVersionString>0.12.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description><![CDATA[<p>统一工作台字体和按钮反馈，更新限时标签的积雪样式，保留构建 397 的服饰修订。</p>]]></description>
+      <enclosure url="https://github.com/ouzewen/desktop-pet-editor/releases/download/v2026-12-06-build400/DesktopPet-v0.12.5-build400-macos-arm64.zip" sparkle:edSignature="ET5sd/4oBW46C8g0rhBNZ7J+4IpjAd6TqqlE45+dL11TByRe6NlV6sH99X/m9dMNDA4T41fvhJmJmB6l0CaPBA==" length="17246727" type="application/octet-stream" />
+    </item>
+    <item>
       <title>陪你喵 0.12.5（构建 397）</title>
       <link>https://github.com/ouzewen/desktop-pet-editor/releases/tag/v2026-12-06</link>
       <pubDate>Sun, 06 Dec 2026 09:25:04 GMT</pubDate>
